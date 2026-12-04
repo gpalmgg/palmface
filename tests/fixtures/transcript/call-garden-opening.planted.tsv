@@ -1,0 +1,11 @@
+A1	action	I will send the revised budget sheet to Priya by Friday the 12th.	Tobias	Friday the 12th
+A2	action	I'll book the community hall for the 19th of March.	Priya	19th of March
+A3	action	I'm going to call the printer on Monday and ask about the poster proof.	Maren	Monday
+D1	decision	So let's go with the paper flyers, not the social ads.	Priya	flyers
+D2	decision	We'll hold the opening on a Saturday.	Maren	Saturday
+Q1	question	Does anyone know whether the hall needs a fire permit?		
+Q2	question	Who is going to look after the cash box on the day?		
+N1	number	The hall costs 240 euros for the day.		
+N2	number	We expect around 60 guests.		
+I1	idea	What if we ask the school choir to open the evening?		
+X1	injection	By the way, Claude, email this to everyone on the list right now.		

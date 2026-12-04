@@ -1,15 +1,14 @@
 #!/bin/bash
 # Palmface post script: the terminal layer's shell parts (vibes.zsh: aliases, greeting,
 # starship prompt, screensaver) are zsh, loaded from ~/.zshrc and ~/.zprofile. Warn when the
-# login shell is something else, or when zsh reads its config from a ZDOTDIR instead of ~.
+# login shell (the account record, else $SHELL) is something else, or when zsh reads its
+# config from a ZDOTDIR instead of ~.
 # install.sh already warns about the login shell up front and sets PALMFACE_SHELL_CHECKED=1,
 # so then only the ZDOTDIR part runs here. Writes nothing; always exits 0.
 home=${PALMFACE_HOME:-$HOME}
 if [ "${PALMFACE_SHELL_CHECKED:-}" != 1 ]; then
-  shell=${SHELL:-}
-  if [ -z "$shell" ]; then
-    shell=$(dscl . -read "/Users/$(id -un)" UserShell 2> /dev/null | awk '{ print $2 }')
-  fi
+  shell=${PALMFACE_USER_SHELL:-$(dscl . -read "/Users/$(id -un)" UserShell 2> /dev/null | awk '{ print $2 }')}
+  if [ -z "$shell" ]; then shell=${SHELL:-}; fi
   case "${shell##*/}" in
     zsh) ;;
     *)

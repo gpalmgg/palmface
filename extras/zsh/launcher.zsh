@@ -241,7 +241,8 @@ palmface-camp() {
 
 # yours win: not defined when you already have a camp; and a camp program that lands on PATH
 # later in ~/.zshrc is run instead, checked at call time. palmface-camp is always available.
-(( $+aliases[camp] || $+functions[camp] || $+commands[camp] )) || camp() {
+# `function camp {`, not `camp() {`: zsh would expand your camp alias inside `camp() {` and fail to parse.
+(( $+aliases[camp] || $+functions[camp] || $+commands[camp] )) || function camp {
   if (( $+commands[camp] )); then command camp "$@"; return; fi
   palmface-camp "$@"
 }

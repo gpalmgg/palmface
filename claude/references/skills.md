@@ -1,6 +1,6 @@
 # Palmface's skills
 
-Palmface installs 21 skills at `~/.claude/skills/palmface-*/`. Each one is a folder with a
+Palmface installs 22 skills at `~/.claude/skills/palmface-*/`. Each one is a folder with a
 `SKILL.md` that says what it does and when to use it. The user can type `/palmface-<name>`, and
 you load one yourself when its description fits the task. The `palmface-` prefix keeps them
 apart from the user's own skills and from Claude Code's built-in commands.
@@ -44,6 +44,7 @@ it finds, then build. Stacking all four mostly costs tokens.
 | Skill | Use it to |
 |---|---|
 | `/palmface-honest-take` | give a structured, sceptical verdict on an idea or a feasibility question |
+| `/palmface-transcript` | turn a call transcript into a checked record: actions, decisions, questions, ideas, people, numbers, each with its line and a verbatim quote, in `transcripts/` |
 | `/palmface-listen` | turn a multi-point message into a numbered checklist and handle every point |
 | `/palmface-status` | see where a piece of work stands and what comes next (keeps `state.json`) |
 | `/palmface-save` | save a decision, insight or bookmark to the project, or a fact to memory |

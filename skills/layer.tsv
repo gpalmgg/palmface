@@ -30,3 +30,4 @@ tree	palmface-sessions	.claude/skills/palmface-sessions
 tree	palmface-start	.claude/skills/palmface-start
 tree	palmface-status	.claude/skills/palmface-status
 tree	palmface-stress-test	.claude/skills/palmface-stress-test
+tree	palmface-transcript	.claude/skills/palmface-transcript

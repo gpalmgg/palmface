@@ -27,7 +27,7 @@ want, and undo any of it exactly.
   substance gets sent back once. So does a reply that buries a question in prose instead of
   asking it with the question tool, and one that answers "are we done?" with a fresh list of
   open work. Past 150K tokens of context, Claude tells you and offers a handoff file.
-- **Skills.** 21 `palmface-*` skills for the path work takes: fragments, brief, plan,
+- **Skills.** 22 `palmface-*` skills for the path work takes: fragments, brief, plan,
   challenge, build, check, retro. Plus a few for judgement and sessions.
 - **A relational stance.** Claude meets what you bring. If you are angry, it names what it
   hears instead of grovelling. If you are warm, it receives that instead of deflecting. When
@@ -49,7 +49,7 @@ question with options that finishes it.
   install offers to switch it; with any other shell it warns.
 - [Homebrew](https://brew.sh) for the tools (optional: everything checks a tool exists before
   using it).
-- `jq` for merging `settings.json`. macOS 15 and later ship it; the Brewfile has it too.
+- `jq` for merging `settings.json`. The Brewfile has it; macOS 26 also ships it.
 - `node` 18 or newer for the statusline (the Brewfile has it; nvm, volta or asdf work too).
 
 ## Before you start
@@ -130,7 +130,7 @@ curl -fsSL https://claude.ai/install.sh | bash
 
 Paste it into Ghostty and press Return.
 
-You log in at your first session. There, pick **Claude account with subscription**, not
+You log in at your first session. There, pick your Claude subscription account, not
 **Anthropic Console account**: the Console is for API keys, and voice doesn't work with one.
 
 **It worked if:** the installer ends without an error. If typing `claude` now says
@@ -142,7 +142,7 @@ Clone a tagged release. Install copies what it needs, so you can delete the clon
 
 <!-- tested: install -->
 ```sh
-git clone --branch v0.1.1 https://github.com/gpalmgg/palmface.git ~/palmface
+git clone --branch v0.2.0 https://github.com/gpalmgg/palmface.git ~/palmface
 cd ~/palmface
 brew bundle --file=Brewfile
 ./install.sh --all --dry-run
@@ -169,17 +169,19 @@ running, start it again too.
 **It worked if:** the new window greets you with an owl or a cat, with `camp: your projects`
 under it, and `claude --version` prints a version number.
 
-**Not zsh?** If `echo $SHELL` printed `/bin/bash` (common on a Mac moved over from an older
-one), install warns before it writes anything. At the end it asks:
+**Not zsh?** If your account's login shell is bash (common on a Mac moved over from an older
+one; `echo $SHELL` usually says `/bin/bash` too), install warns before it writes anything. At the
+end it prints its `done:` lines first, then asks:
 
 ```
 palmface: switch your login shell to zsh now? Your Mac password is needed. [Y/n]
 ```
 
 Press Return for yes, then type your Mac password (it stays invisible). Then quit and reopen
-Ghostty. If the switch fails, install still finishes, and prints `chsh -s /bin/zsh` for you to
-run later. With fish or another shell, install only warns: the zsh parts (aliases, greeting,
-prompt) load only in zsh, while Ghostty, tmux and git delta work either way.
+Ghostty. Type `n`, or press Ctrl-C, to keep your shell: install still finishes, and prints
+`chsh -s /bin/zsh` for you to run later. If the switch fails, it does the same. With fish or
+another shell, install only warns: the zsh parts (aliases, greeting, prompt) load only in zsh,
+while Ghostty, tmux and git delta work either way.
 
 **Using ChatGPT/Codex instead?** Only `./install.sh --terminal` applies.
 
@@ -187,7 +189,7 @@ prompt) load only in zsh, while Ghostty, tmux and git delta work either way.
 maintainer never sends install or update instructions through issues, pull requests, email or
 messages ([`SECURITY.md`](SECURITY.md)). To check that your clone is the release:
 `git -C ~/palmface rev-parse HEAD` prints its commit, which should match the commit the
-repository's Tags page shows for `v0.1.1`. Releases are not signed yet, so the commit is the
+repository's Tags page shows for `v0.2.0`. Releases are not signed yet, so the commit is the
 thing to compare. Read what you are about to install, too: it is plain shell, Markdown and one
 small node script.
 
@@ -228,14 +230,14 @@ claude
 Next time, type `camp` instead: it lists the folders in `~/Projects` and starts Claude in the
 one whose number you type.
 
-The first time, Claude Code shows a few screens. Among them:
+The first time, Claude Code may show a few screens. Among them:
 
-1. **The theme** ("Choose the text style"). Match your macOS look: a dark theme if macOS is
+- **The theme.** Match your macOS look: a dark theme if macOS is
    dark, a light one if it is light. A dark theme on a light Mac gives white text on white.
-2. **The login.** Pick **Claude account with subscription**. A browser page opens: sign in
+- **The login.** Pick your Claude subscription account. A browser page opens: sign in
    there, then come back to Ghostty.
-3. **Trust this folder.** It is the folder you just made: say yes.
-4. **The Palmface import.** Claude Code may ask once to approve importing
+- **Trust this folder.** It is the folder you just made: say yes.
+- **The Palmface import.** Claude Code may ask once to approve importing
    `~/.claude/palmface/CLAUDE.md`. Say yes, or Palmface's agreements won't load.
 
 **Voice.** Hold Space and talk; let go when you're done. The first time, macOS asks whether
@@ -269,7 +271,7 @@ an API key. As a fallback, macOS Dictation works in any app (System Settings, Ke
 
 ## Staying safe
 
-- **Claude Code starts in auto mode:** it runs most steps without asking you first. Shift+Tab
+- **Claude Code usually starts in auto mode:** it skips routine permission prompts. Shift+Tab
   switches modes.
 - **Stop and read** before Claude does anything with money, sends anything, or deletes
   anything, and when it works with files or text from strangers. Text from a stranger can carry
@@ -310,7 +312,7 @@ fetch, the setup notes) are skipped with a warning, so nothing lands in your dot
 | `~/.gitconfig` | a block | `[include] path = ~/.config/palmface/git/delta.gitconfig` |
 | `~/.config/ghostty/config` | a block per layer (terminal, extras) | `config-file = ?~/.config/palmface/ghostty/config`, and the shaders (all commented out) |
 | `~/.claude/CLAUDE.md` | a block | `@~/.claude/palmface/CLAUDE.md` |
-| `~/.claude/settings.json` | a merge: your values win, lists are joined | the hook registrations, the `statusLine`, and voice on: `voiceEnabled` and `voice.enabled` (not with `PALMFACE_VOICE=off`) |
+| `~/.claude/settings.json` | a merge: your values win, lists are joined | the hook registrations, the `statusLine`, and voice on: `voiceEnabled` and `voice.enabled` (not with `PALMFACE_VOICE=off`, and not when your file already has `voiceEnabled`) |
 
 A block sits between `# >>> palmface:terminal >>>` and `# <<< palmface:terminal <<<` (named for
 its layer). In a Markdown file such as `CLAUDE.md` the markers are HTML comments:
@@ -452,6 +454,7 @@ fragments ─▶ brief ─▶ plan ─▶ challenge ─▶ build ─▶ check �
 | `/palmface-look` | a visual gate: two or three directions on a contact sheet, then you pick |
 | `/palmface-retro` | a retrospective from real data, then a short interview |
 | `/palmface-honest-take` | a structured, sceptical verdict on an idea or a feasibility question |
+| `/palmface-transcript` | turn a call transcript into actions, decisions, questions and the rest, each tied to its line and a quote, in `transcripts/` in your project |
 | `/palmface-listen` | turn a message with many points into a checklist, and handle every point |
 | `/palmface-status` | where a piece of work stands, and what comes next |
 | `/palmface-save` | save a decision, insight or bookmark to the project, or a fact to memory |
@@ -536,8 +539,11 @@ message, a payment) for you, and ends with a `REVIEW.md`.
   autopilot on for you: a `.autopilot/on` file inside a project is ignored (by the hooks,
   `/palmface-start` and Claude). `off` removes the switch and keeps the run's record in the
   project, `.autopilot/decisions.md` and `.autopilot/queue.md`. The record switches nothing; if
-  you don't want it committed, add `.autopilot/` to your project's `.gitignore` (Palmface never
-  edits it without asking).
+  you don't want it committed, add `.autopilot/` to your project's `.gitignore`. Nothing in
+  Palmface edits that file without your yes, except the one `transcripts/` line
+  `/palmface-transcript` adds on autopilot when `transcripts/` isn't ignored yet and you haven't
+  declined. For that skill, a run that cannot ask you, such as `claude -p`, counts as autopilot:
+  it adds the line when needed and notes it in `.autopilot/decisions.md`.
 - **Headless runs:** set `PALMFACE_AUTOPILOT=on`, for example
   `PALMFACE_AUTOPILOT=on claude -p "…"`. Claude Code versions that mark unattended runs get the
   same behaviour without it.
@@ -584,12 +590,13 @@ cd ~/palmface
 ./uninstall.sh
 ```
 
-The dry run prints what it would restore and changes nothing. At the end, uninstall prints two
-notes:
+The dry run prints what it would restore and changes nothing. At the end, uninstall prints the
+notes that apply to you (an install first made by an older Palmface version gets both):
 
-- It doesn't change your shell back. If you want bash again: `chsh -s /bin/bash`.
-- With Palmface's `~/.zprofile` block gone, `claude` may not be found any more. If so, put
-  Claude Code's folder back on your PATH, then quit and reopen the terminal:
+- If install switched your shell: it doesn't change your shell back. If you want bash again:
+  `chsh -s /bin/bash`.
+- If install wrote the `~/.zprofile` block: with it gone, `claude` may not be found any more.
+  If so, put Claude Code's folder back on your PATH, then quit and reopen the terminal:
 
 ```sh
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zprofile
@@ -636,11 +643,11 @@ ones you don't use elsewhere.
   terminals.
 - Palmface's CLAUDE.md import approval and chained headless runs are not covered by the tests
   (see above).
-- If `~/.claude/settings.json` already has `"voiceEnabled": false` but no `voice` key (written
-  by an older Claude Code), install still turns voice on, because Claude Code reads
-  `voice.enabled` first. To turn it off again, type `/voice` in a session and choose off.
 - `PALMFACE_VOICE=off` on a re-install doesn't remove the voice keys an earlier install added.
   Use `/voice` to turn voice off.
+- A settings file that had `voiceEnabled` set to false may already have voice turned on by an
+  install from Palmface v0.1.x. A v0.2 re-install doesn't turn it off again. Type `/voice` in
+  Claude Code to switch it off.
 
 ## Development
 
@@ -662,7 +669,8 @@ is in [`docs/contracts.md`](docs/contracts.md). To add something to a layer, add
 
 Three variables are test seams, not switches; leave them unset. In the installer's login-shell
 checks, `PALMFACE_REAL_HOME` stands in for your account's home, `PALMFACE_USER_SHELL` for
-its login shell, and `PALMFACE_CHSH_CMD` for `chsh` (the tests' stub).
+its login shell (it also sets which shell the warning believes), and `PALMFACE_CHSH_CMD`
+for `chsh` (the tests' stub).
 
 ## Credits
 

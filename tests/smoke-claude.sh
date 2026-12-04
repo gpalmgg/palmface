@@ -804,4 +804,149 @@ check "AC-4 PALMFACE_VOICE set to anything but off: voice on" \
   '[ $rc -eq 0 ] && [ "$(jq -c "[.voiceEnabled, .voice.enabled]" "$H/.claude/settings.json")" = "[true,true]" ]' "$out"
 rm_home "$H"
 
+echo
+echo "10b. voiceEnabled is respected (AC-6): the template's voice stays out when the user already has voiceEnabled"
+# vhome JSON: a fresh home whose ~/.claude/settings.json is JSON; sets H and S0. vinst: install the claude layer.
+vhome() { H=$(new_home) || exit 2; mkdir -p "$H/.claude"; printf '%s\n' "$1" > "$H/.claude/settings.json"; S0=$(snapshot "$H"); }
+vinst() { kit_run "$KIT" "$H" install.sh --claude --no-post > /dev/null 2>&1; }
+vuninst() { kit_run "$KIT" "$H" uninstall.sh > /dev/null 2>&1; }
+# the fragments the manifest's kit lines store for settings.json from the claude layer, one path per line
+claude_frags() { awk -F'\t' '$1 == "kit" && $2 == ".claude/settings.json" && $3 ~ /\/kit\/claude\// { print $3 }' "$1/.palmface-backup/manifest.tsv"; }
+# every stored claude-layer fragment lacks the key $2 (and there is at least one)
+frags_lack() { local f n=0; for f in $(claude_frags "$1"); do n=$((n + 1)); jq -e --arg k "$2" 'has($k) | not' "$1/.palmface-backup/$f" > /dev/null || return 1; done; [ "$n" -ge 1 ]; }
+# all stored claude-layer fragments are byte-identical (trivially true for one)
+claude_shas() { awk -F'\t' '$1 == "kit" && $2 == ".claude/settings.json" && $3 ~ /\/kit\/claude\// { print $4 }' "$1/.palmface-backup/manifest.tsv" | sort -u | wc -l | tr -d ' '; }
+# (the recorded shas too: two installs in one second share a fragment path, so cmp alone could compare a file with itself)
+frags_same() { [ "$(claude_shas "$1")" = 1 ] || return 1; local f first="" n=0; for f in $(claude_frags "$1"); do n=$((n + 1)); if [ -z "$first" ]; then first=$f; else cmp -s "$1/.palmface-backup/$first" "$1/.palmface-backup/$f" || return 1; fi; done; [ "$n" -ge 1 ]; }
+# the home minus .palmface-backup and the settings file itself (stdin -> stdout)
+rest_of() { grep -Ev ' \./\.palmface-backup(/|$)| \./\.claude/settings\.json$'; }
+
+# --- the PRD AC-6 block: {"voiceEnabled":false}
+vhome '{"voiceEnabled":false}'
+vinst
+check "AC-6 voiceEnabled:false stays false" '[ "$(jq -c .voiceEnabled "$H/.claude/settings.json")" = false ]' "$(cat "$H/.claude/settings.json")"
+check "AC-6 no voice key was added" 'jq -e "has(\"voice\") | not" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+check "AC-6 voice is off as Claude Code reads the two keys" 'jq -e "($VOICE_ON) | not" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+check "AC-6 the hooks still merged" 'jq -e ".hooks.UserPromptSubmit | length > 0" "$H/.claude/settings.json" > /dev/null'
+S1=$(snapshot "$H"); vinst
+check "AC-6 a second install changes nothing" '[ "$(snapshot "$H")" = "$S1" ]' "$(snap_diff "$S1" "$(snapshot "$H")")"
+vuninst
+check "AC-6 uninstall round-trip: home exact" '[ "$(snapshot "$H")" = "$S0" ]' "$(snap_diff "$S0" "$(snapshot "$H")")"
+rm_home "$H"
+H=$(new_home); kit_run "$KIT" "$H" install.sh --claude --no-post > /dev/null 2>&1
+check "AC-6 no voice keys at all: both true" '[ "$(jq -c "[.voiceEnabled, .voice.enabled]" "$H/.claude/settings.json")" = "[true,true]" ]' "$(cat "$H/.claude/settings.json")"
+rm_home "$H"
+check "AC-6 the Known-limits bullet is gone" '[ -f "$KIT/README.md" ] && ! grep -q "already has .\"voiceEnabled\": false. but no .voice. key" "$KIT/README.md" && ! grep -qi "install still turns voice on" "$KIT/README.md"'
+check "AC-6 the second Known-limits bullet (PALMFACE_VOICE=off on a re-install) stays" '[ "$(grep -c "PALMFACE_VOICE=off. on a re-install" "$KIT/README.md")" = 1 ]'
+check "AC-6 docs/contracts.md documents older-key and its fixed order" \
+  'grep -q "older-key:OLD:NEW" "$KIT/docs/contracts.md" && grep -q "older-key. before .drop-if" "$KIT/docs/contracts.md"' "$(grep -n 'older-key' "$KIT/docs/contracts.md")"
+ROW='| `~/.claude/settings.json` |' PHRASE='already has `voiceEnabled`'
+check "AC-6 the settings row of \"What each layer writes\" says voice is left alone when voiceEnabled exists" \
+  'awk -v p="$ROW" "index(\$0, p) == 1" "$KIT/README.md" | grep -qF -- "$PHRASE"' "$(awk -v p="$ROW" 'index($0, p) == 1' "$KIT/README.md")"
+
+# --- {"voiceEnabled":true}
+vhome '{"voiceEnabled":true}'
+vinst
+check "AC-6 voiceEnabled:true: no voice key added" 'jq -e "has(\"voice\") | not" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+check "AC-6 voiceEnabled:true: voice is on" 'jq -e "$VOICE_ON" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+vuninst
+check "AC-6 voiceEnabled:true: uninstall round-trip exact" '[ "$(snapshot "$H")" = "$S0" ]' "$(snap_diff "$S0" "$(snapshot "$H")")"
+rm_home "$H"
+
+# --- both keys: nothing trimmed
+vhome '{"voiceEnabled":false,"voice":{"enabled":true}}'
+vinst
+check "AC-6 both keys: .voiceEnabled and .voice stay the user's" \
+  'jq -e ".voiceEnabled == false and .voice == {\"enabled\": true}" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+vuninst
+check "AC-6 both keys: uninstall round-trip exact" '[ "$(snapshot "$H")" = "$S0" ]' "$(snap_diff "$S0" "$(snapshot "$H")")"
+rm_home "$H"
+
+# --- voiceEnabled false and a voice object with no enabled (heartwood AF-012)
+vhome '{"voiceEnabled":false,"voice":{"mode":"hold"}}'
+vinst
+check "AF-012 voice object without enabled: the user's voice is unchanged" 'jq -e ".voice == {\"mode\": \"hold\"}" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+check "AF-012 voice object without enabled: the template's voice was left out of the fragment" 'frags_lack "$H" voice' "$(claude_frags "$H")"
+check "AF-012 voice object without enabled: voice is off as Claude Code reads the two keys" 'jq -e "($VOICE_ON) | not" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json")"
+S1=$(snapshot "$H"); vinst
+check "AF-012 voice object without enabled: a second install changes nothing" '[ "$(snapshot "$H")" = "$S1" ]' "$(snap_diff "$S1" "$(snapshot "$H")")"
+vuninst
+check "AF-012 voice object without enabled: uninstall round-trip exact" '[ "$(snapshot "$H")" = "$S0" ]' "$(snap_diff "$S0" "$(snapshot "$H")")"
+rm_home "$H"
+
+# --- an empty settings object
+vhome '{}'
+vinst
+check "AC-6 settings file is {}: both true" '[ "$(jq -c "[.voiceEnabled, .voice.enabled]" "$H/.claude/settings.json")" = "[true,true]" ]' "$(cat "$H/.claude/settings.json")"
+rm_home "$H"
+
+# --- PALMFACE_VOICE=off (an empty home is already covered by the AC-4 "off" checks above: keys absent, uninstall exact)
+vhome '{"voiceEnabled":false}'
+out=$(PALMFACE_VOICE=off kit_run "$KIT" "$H" install.sh --claude --no-post 2>&1); rc=$?
+check "AC-6 off on voiceEnabled:false: install exits 0 (validation does not die)" '[ $rc -eq 0 ]' "$out"
+check "AC-6 off on voiceEnabled:false: voiceEnabled stays false and no voice key" \
+  'jq -e ".voiceEnabled == false and (has(\"voice\") | not)" "$H/.claude/settings.json" > /dev/null' "$out$(cat "$H/.claude/settings.json" 2>&1)"
+check "AC-6 off on voiceEnabled:false: the stored fragment holds neither voice key" \
+  'frags_lack "$H" voice && frags_lack "$H" voiceEnabled' "$(claude_frags "$H")"
+vuninst
+check "AC-6 off on voiceEnabled:false: uninstall round-trip exact" '[ "$(snapshot "$H")" = "$S0" ]' "$(snap_diff "$S0" "$(snapshot "$H")")"
+rm_home "$H"
+
+# --- the user turns voice on after install; uninstall keeps it
+vhome '{"voiceEnabled":false}'
+vinst
+jq '.voice={"enabled":true}' "$H/.claude/settings.json" > "$H/s.tmp" && mv "$H/s.tmp" "$H/.claude/settings.json"
+vuninst
+check "AC-6 a voice you add after install is yours: uninstall keeps it" 'jq -e ".voice.enabled == true" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json" 2>&1)"
+rm_home "$H"
+
+# --- the six shapes of the older-key condition (heartwood AF-012): is voice left out of the stored fragment?
+for shape in 'trim|{"voiceEnabled":false}' 'trim|{"voiceEnabled":false,"voice":{"mode":"hold"}}' 'trim|{"voiceEnabled":false,"voice":true}' \
+  'keep|{"voiceEnabled":false,"voice":{"enabled":true}}' 'keep|{"voice":{"enabled":false}}' 'keep|{}'; do
+  want=${shape%%|*} json=${shape#*|}
+  vhome "$json"; vinst
+  if [ "$want" = trim ]; then
+    check "AF-012 shape $json: TRIM (the stored fragment lacks voice)" 'frags_lack "$H" voice' "fragments: $(claude_frags "$H")"
+  else
+    f=$(claude_frags "$H" | head -1)
+    check "AF-012 shape $json: KEEP (the stored fragment has voice)" '[ -n "$f" ] && jq -e "has(\"voice\")" "$H/.palmface-backup/$f" > /dev/null' "fragments: $f"
+  fi
+  rm_home "$H"
+done
+
+# --- B4 (stress-test): the rule reads the pre-install original, never the live file
+# B4: install, the user adds voice.enabled, re-install, uninstall.
+vhome '{"voiceEnabled":false}'
+vinst
+jq '.voice={"enabled":true}' "$H/.claude/settings.json" > "$H/s.tmp" && mv "$H/s.tmp" "$H/.claude/settings.json"
+vinst
+check "B4 every claude-layer fragment stored for settings.json lacks voice" 'frags_lack "$H" voice' "fragments: $(claude_frags "$H")"
+check "B4 the stored fragments are byte-identical (cmp)" 'frags_same "$H"' "fragments: $(claude_frags "$H")"
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1); rc=$?
+check "B4 uninstall exits 0" '[ $rc -eq 0 ]' "$out"
+check "B4 the dest is the original plus the user's voice, nothing else" \
+  'jq -e ". == {\"voiceEnabled\": false, \"voice\": {\"enabled\": true}}" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json" 2>&1)"
+check "B4 every other path in the home equals the pre-install snapshot (ignoring .palmface-backup and the dest)" \
+  '[ "$(snapshot "$H" | rest_of)" = "$(printf "%s\n" "$S0" | rest_of)" ]' "$(snap_diff "$(printf "%s\n" "$S0" | rest_of)" "$(snapshot "$H" | rest_of)")"
+rm_home "$H"
+
+# B4, the re-install writes: the user also removes one Stop entry Palmface added, so the re-install
+# must write and store a fragment computed by the rule (it fails if older-key reads the live file).
+vhome '{"voiceEnabled":false}'
+vinst
+jq '.voice={"enabled":true} | .hooks.Stop |= .[1:]' "$H/.claude/settings.json" > "$H/s.tmp" && mv "$H/s.tmp" "$H/.claude/settings.json"
+n_before=$(jq '.hooks.Stop | length' "$H/.claude/settings.json")
+vinst
+n_after=$(jq '.hooks.Stop | length' "$H/.claude/settings.json")
+check "B4, the re-install writes: the removed Stop entry came back (so the re-install did write)" '[ "$n_after" -gt "$n_before" ]' "Stop entries before $n_before, after $n_after"
+check "B4, the re-install writes: every claude-layer fragment stored for settings.json lacks voice" 'frags_lack "$H" voice' "fragments: $(claude_frags "$H")"
+check "B4, the re-install writes: the stored fragments are byte-identical (cmp)" 'frags_same "$H"' "fragments: $(claude_frags "$H")"
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1); rc=$?
+check "B4, the re-install writes: uninstall exits 0" '[ $rc -eq 0 ]' "$out"
+check "B4, the re-install writes: the dest is the original plus the user's voice, nothing else" \
+  'jq -e ". == {\"voiceEnabled\": false, \"voice\": {\"enabled\": true}}" "$H/.claude/settings.json" > /dev/null' "$(cat "$H/.claude/settings.json" 2>&1)"
+check "B4, the re-install writes: every other path in the home equals the pre-install snapshot (ignoring .palmface-backup and the dest)" \
+  '[ "$(snapshot "$H" | rest_of)" = "$(printf "%s\n" "$S0" | rest_of)" ]' "$(snap_diff "$(printf "%s\n" "$S0" | rest_of)" "$(snapshot "$H" | rest_of)")"
+rm_home "$H"
+
 summary "smoke-claude"

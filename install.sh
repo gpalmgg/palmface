@@ -55,6 +55,7 @@ valid_rel() { # dest relative to $HOME: no leading / or ~, no . or .. parts, no 
 ensure_state() { # the state dir and its uninstaller exist from the first write on
   if [ ! -d "$STATE_DIR" ]; then mkdir -p "$STATE_DIR"; fi
   if [ ! -f "$STATE_DIR/uninstall.sh" ]; then install_uninstaller; fi
+  if [ ! -f "$MANIFEST" ]; then printf 'note\tformat\t2\n' > "$MANIFEST"; fi # only a manifest install creates carries it
 }
 record() { ensure_state; printf '%s\n' "$1" >> "$MANIFEST"; }
 
@@ -66,6 +67,15 @@ touched() { # has this dest ever been recorded?
 last_done() { # sha recorded after the most recent write to this dest ("" if none)
   [ -f "$MANIFEST" ] || return 0
   D="$1" awk -F'\t' '$1 == "done" && $2 == ENVIRON["D"] { s = $3 } END { print s }' "$MANIFEST"
+}
+
+has_note() { # does the manifest hold a "note KEY" line?
+  [ -f "$MANIFEST" ] || return 1
+  D="$1" awk -F'\t' '$1 == "note" && $2 == ENVIRON["D"] { f = 1 } END { exit !f }' "$MANIFEST"
+}
+
+add_note() { # a fact for uninstall's closing notes: once, and only into a manifest that has "note format"
+  if has_note format && ! has_note "$1"; then record "note${TAB}$1${TAB}1"; fi
 }
 
 ensure_dir() { # create a dir relative to $HOME, recording each component install creates
@@ -84,12 +94,15 @@ ensure_dir() { # create a dir relative to $HOME, recording each component instal
 
 # --- plan ------------------------------------------------------------------------------
 
-# A json line may carry one option in a 4th column:  drop-if:VAR=VAL:key,key
-# When the environment variable VAR is VAL, those top-level keys are left out of what is merged.
-# The plan then points at a trimmed copy, so the fragment kept for uninstall is what was merged.
-drop_if() { # where, layer, line no, abs json src, option -> JSON_SRC: src, or a trimmed copy of it
-  local where=$1 layer=$2 n=$3 src=$4 opt=${5#drop-if:} var val keys rest missing
-  JSON_SRC=$src
+# A json line may carry options in a 4th column, separated by spaces, in this fixed order:
+#   drop-if:VAR=VAL:key,key   when the environment variable VAR is VAL, those top-level keys
+#                             are left out of what is merged
+#   older-key:OLD:NEW         when the dest as it was before Palmface first touched it has OLD
+#                             and no usable NEW, NEW is left out of what is merged
+# Both work on the current JSON_SRC: each points it at its own trimmed copy when it trims, so the
+# fragment kept for uninstall is what was merged. build_plan sets JSON_SRC to the kit file first.
+drop_if() { # where, layer, line no, abs json src, option -> JSON_SRC: itself, or a trimmed copy of it
+  local where=$1 layer=$2 n=$3 src=$4 opt=${5#drop-if:} var val keys rest missing trimmed
   case "$opt" in *=*:*) ;; *) die "$where: want drop-if:VAR=VAL:key,key" ;; esac
   var=${opt%%=*} rest=${opt#*=}
   val=${rest%%:*} keys=${rest#*:}
@@ -99,13 +112,36 @@ drop_if() { # where, layer, line no, abs json src, option -> JSON_SRC: src, or a
   missing=$(jq -r --arg ks "$keys" '. as $o | [($ks | split(","))[] | select(. as $k | $o | has($k) | not)] | join(",")' "$src")
   [ -z "$missing" ] || die "$where: drop-if names keys ${layer}/${src#"$KIT_DIR/$layer/"} does not have: $missing"
   if [ "$(printenv "$var" || true)" = "$val" ]; then
-    JSON_SRC="$WORK/frag-$layer-$n-$(basename "$src" .json).json"
-    jq --arg ks "$keys" 'reduce ($ks | split(",")[]) as $k (.; del(.[$k]))' "$src" > "$JSON_SRC"
+    trimmed="$WORK/frag-$layer-$n-$(basename "$src" .json).json"
+    jq --arg ks "$keys" 'reduce ($ks | split(",")[]) as $k (.; del(.[$k]))' "$JSON_SRC" > "$trimmed"; JSON_SRC=$trimmed
   fi
+}
+older_key() { # where, layer, line no, original kit file, option, dest rel -> JSON_SRC: itself, or a copy without NEW
+  local where=$1 layer=$2 ln=$3 src=$4 opt=${5#older-key:} dest=$6 old new orig trimmed
+  case "$opt" in ?*:?*) ;; *) die "$where: want older-key:OLD:NEW" ;; esac
+  old=${opt%%:*} new=${opt#*:}
+  jq -e --arg k "$new" 'has($k)' "$src" > /dev/null || die "$where: older-key names a key ${layer}/${src#"$KIT_DIR/$layer/"} does not have: $new"
+  orig=$(original_of "$dest")   # a file path, or "" when there was nothing before install
+  [ -n "$orig" ] || return 0
+  if jq -e --arg o "$old" --arg n "$new" --slurpfile kit "$src" 'type == "object" and has($o) and ((.[$n] | type) != "object" or ((($kit[0][$n] | objects | keys) // []) - (.[$n] | keys) | length > 0))' "$orig" > /dev/null 2>&1; then   # NEW counts as absent when it is not an object, or lacks any key the kit would add
+    trimmed="$WORK/frag-$layer-$ln-older-$(basename "$src" .json).json"
+    jq --arg k "$new" 'del(.[$k])' "$JSON_SRC" > "$trimmed"; JSON_SRC=$trimmed
+  fi
+}
+original_of() { # dest rel -> the dest as it was before palmface first touched it (path), or nothing
+  local rel=$1 line pre backup
+  line=$(D="$rel" awk -F'\t' '$1 == "touch" && $2 == ENVIRON["D"] { print $4 "\t" $5; exit }' "$MANIFEST" 2> /dev/null || true)
+  if [ -z "$line" ]; then
+    if [ -s "$HOME/$rel" ]; then printf '%s\n' "$HOME/$rel"; fi   # never touched: the live file is the original
+    return 0
+  fi
+  pre=${line%%"$TAB"*} backup=${line#*"$TAB"}
+  if [ "$pre" = file ] && [ -f "$STATE_DIR/$backup" ]; then printf '%s\n' "$STATE_DIR/$backup"; fi
+  return 0
 }
 
 build_plan() { # expand every selected layer.tsv into $PLAN: layer, mode, abs src, dest
-  local layer dir tsv lineno line mode src dest extra where posts f
+  local layer dir tsv lineno line mode src dest extra where posts f seen_drop seen_older opt
   posts="$WORK/posts.tsv"
   : > "$PLAN"
   for layer in $LAYERS; do
@@ -123,12 +159,14 @@ build_plan() { # expand every selected layer.tsv into $PLAN: layer, mode, abs sr
       if [ -z "$mode" ] || [ -z "$src" ] || [ -z "$dest" ]; then
         die "$where: want mode<TAB>src<TAB>dest"
       fi
-      case "$extra" in
-        '') ;;
-        *"$TAB"*) die "$where: want mode<TAB>src<TAB>dest, and at most one option" ;;
-        drop-if:*) [ "$mode" = json ] || die "$where: drop-if works on json lines only" ;;
-        *) die "$where: unknown option '$extra' (the one option is drop-if:VAR=VAL:key,key)" ;;
-      esac
+      case "$extra" in *"$TAB"*) die "$where: want mode<TAB>src<TAB>dest, then the options in one column, separated by spaces" ;; esac
+      for opt in $extra; do
+        case "$opt" in
+          drop-if:*) [ "$mode" = json ] || die "$where: drop-if works on json lines only" ;;
+          older-key:*) [ "$mode" = json ] || die "$where: older-key works on json lines only" ;;
+          *) die "$where: unknown option '$opt' (the options are drop-if:VAR=VAL:key,key, then older-key:OLD:NEW)" ;;
+        esac
+      done
       case "$mode" in copy | tree | block | json | post) ;; *) die "$where: unknown mode '$mode'" ;; esac
       valid_rel "$src" || die "$where: src must be a clean path relative to $layer/"
       if [ "$mode" = post ]; then
@@ -154,8 +192,17 @@ build_plan() { # expand every selected layer.tsv into $PLAN: layer, mode, abs sr
           [ -f "$dir/$src" ] || die "$where: no such file: $layer/$src"
           command -v jq > /dev/null || die "jq is needed for $where (macOS 15+ ships /usr/bin/jq; otherwise: brew install jq)"
           jq -e 'type == "object"' "$dir/$src" > /dev/null 2>&1 || die "$where: $layer/$src is not a JSON object"
-          JSON_SRC="$dir/$src"
-          if [ -n "$extra" ]; then drop_if "$where" "$layer" "$lineno" "$dir/$src" "$extra"; fi
+          JSON_SRC="$dir/$src"; seen_drop=0; seen_older=0
+          for opt in $extra; do   # a TAB in the column was already rejected above
+            case "$opt" in
+              drop-if:*) [ "$seen_older" -eq 0 ] || die "$where: drop-if must come before older-key"
+                [ "$seen_drop" -eq 0 ] || die "$where: drop-if given twice"
+                seen_drop=1; drop_if "$where" "$layer" "$lineno" "$dir/$src" "$opt" ;;
+              older-key:*) [ "$seen_older" -eq 0 ] || die "$where: older-key given twice"
+                seen_older=1; older_key "$where" "$layer" "$lineno" "$dir/$src" "$opt" "$dest" ;;
+              *) die "$where: unknown option '$opt' (the options are drop-if:VAR=VAL:key,key, then older-key:OLD:NEW)" ;;
+            esac
+          done
           printf '%s\tjson\t%s\t%s\n' "$layer" "$JSON_SRC" "$dest" >> "$PLAN"
           ;;
         copy)
@@ -375,6 +422,8 @@ run_plan() {
   local layer mode src rel
   while IFS="$TAB" read -r layer mode src rel <&3; do
     if [ "$mode" = post ]; then run_post "$layer" "$src"; else apply "$layer" "$mode" "$src" "$rel"; fi
+    # the terminal .zprofile block is written or already recorded (a symlinked one has no done): note it
+    if [ "$DRY_RUN" -eq 0 ] && [ "$layer" = terminal ] && [ "$mode" = block ] && [ "$rel" = .zprofile ] && [ -n "$(last_done .zprofile)" ]; then add_note path-block; fi
   done 3< "$PLAN"
 }
 
@@ -398,8 +447,9 @@ account_shell() { # the login shell in the account record (not $SHELL, which lag
 }
 
 shell_warning() { # once, before anything is written; post/shell-check.sh then skips this part
-  local shell=${SHELL:-}
-  if [ -z "$shell" ]; then shell=$(account_shell); fi
+  local shell
+  shell=$(account_shell)                     # the account record first: $SHELL lags a chsh
+  if [ -z "$shell" ]; then shell=${SHELL:-}; fi
   case "${shell##*/}" in
     zsh) ;;
     *)
@@ -409,8 +459,9 @@ shell_warning() { # once, before anything is written; post/shell-check.sh then s
   esac
 }
 
-offer_zsh() { # after a successful install: offer chsh -s /bin/zsh when every condition holds
-  local real ans
+OFFER_INT=0 # set by the INT trap while offer_zsh waits
+offer_zsh() { # after the closing lines: offer chsh -s /bin/zsh when every condition holds; always returns 0
+  local real ans rc=0
   [ "$DRY_RUN" -eq 0 ] || return 0
   has_layer terminal || return 0
   [ -t 0 ] || return 0 # someone is there to answer
@@ -418,14 +469,30 @@ offer_zsh() { # after a successful install: offer chsh -s /bin/zsh when every co
   if [ -z "$real" ] || [ "${HOME%/}" != "${real%/}" ]; then return 0; fi # the account's own home only
   case "$(account_shell)" in */bash) ;; *) return 0 ;; esac            # bash only (fish etc. are a choice)
   grep -qx /bin/zsh /etc/shells 2> /dev/null || return 0
-  printf 'palmface: switch your login shell to zsh now? Your Mac password is needed. [Y/n] '
-  ans=n; if IFS= read -r ans; then :; else ans=n; printf '\n'; fi # EOF = no (and end the prompt line)
-  case $ans in
-    '' | [Yy]*)
-      if "${PALMFACE_CHSH_CMD:-chsh}" -s /bin/zsh; then say "shell switched: quit and reopen your terminal"
-      else say "chsh did not run; later: chsh -s /bin/zsh"; fi ;;
-    *) say "kept your shell; to switch later: chsh -s /bin/zsh" ;;
-  esac
+  OFFER_INT=0; trap 'OFFER_INT=1' INT # a flag, not a return inside the trap: same on bash 3.2
+  # The read runs in a substitution: bash 3.2 resumes a plain read after a trapped SIGINT, but a
+  # substitution resets the trap, so Ctrl-C ends the reader and the trap here sets the flag. The
+  # prompt is printed from inside (fd 3 = real stdout) so a Ctrl-C sent the instant it shows cannot
+  # land before the reader exists. y/e sentinel: "y<line>" = a line (Return = empty), "e" = EOF.
+  if { ans=$(printf 'palmface: switch your login shell to zsh now? Your Mac password is needed. [Y/n] ' >&3
+    if IFS= read -r a; then printf 'y%s' "$a"; else printf e; fi); } 3>&1; then :; else :; fi # 130 on Ctrl-C: not fatal
+  if [ "$OFFER_INT" -eq 1 ]; then :
+  elif [ "$ans" = e ]; then printf '\n'; ans=n # EOF = no (and end the prompt line)
+  else ans=${ans#y}; fi
+  if [ "$OFFER_INT" -eq 0 ]; then
+    case $ans in
+      '' | [Yy]*)
+        if "${PALMFACE_CHSH_CMD:-chsh}" -s /bin/zsh; then rc=0; else rc=$?; fi ;;
+      *) say "kept your shell; to switch later: chsh -s /bin/zsh"; trap - INT; return 0 ;;
+    esac
+  fi
+  trap - INT
+  if [ "$OFFER_INT" -eq 1 ]; then printf '\n'; say "shell not switched; to switch later: chsh -s /bin/zsh" # 1 interrupted (before rc: Ctrl-C also fails chsh)
+  elif [ "$rc" -eq 0 ]; then
+    add_note shell-switched
+    say "shell switched: quit and reopen your terminal" # 2 success
+  else say "chsh did not run; later: chsh -s /bin/zsh"; fi # 3 failed
+  return 0
 }
 
 main() {
@@ -472,7 +539,6 @@ main() {
   if [ "$DRY_RUN" -eq 1 ]; then say "dry run: nothing will be written"; fi
   run_plan
   if [ "$DRY_RUN" -eq 0 ] && [ -d "$STATE_DIR" ]; then install_uninstaller; fi
-  offer_zsh
 
   if [ "$DRY_RUN" -eq 1 ]; then
     say "dry run: $CHANGED to write, $UNCHANGED already up to date, $SKIPPED skipped"
@@ -481,6 +547,7 @@ main() {
     if [ -d "$STATE_DIR" ]; then say "undo any time: ~/.palmface-backup/uninstall.sh"; fi
   fi
   if [ -f "$KIT_DIR/Brewfile" ]; then say "dependencies: brew bundle --file=\"$KIT_DIR/Brewfile\""; fi
+  offer_zsh # last: the closing lines are already out, so a Ctrl-C here cannot hide them
 }
 
 main "$@"

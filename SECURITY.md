@@ -44,7 +44,11 @@ repository count. Anything else that claims to be a Palmface update, including a
   screensaver, after an idle stretch. No network.
 - **The skills**, which are instructions Claude reads. Their scripts run only when a skill or you
   call them: `/palmface-chain` starts headless `claude -p` sessions in tmux, with the permission
-  mode you choose.
+  mode you choose. `/palmface-transcript` writes the transcript and its record into your project
+  (`transcripts/`), may add one line, `transcripts/`, to the project's `.gitignore` (on your
+  yes, or on autopilot, which includes a run that cannot ask you, such as `claude -p`), and never
+  sends it anywhere. The sub-agents it launches are told to only read, and Claude Code does not
+  enforce that; the main thread does all the writing.
 
 The README lists every file each layer writes, every switch that turns a part off, and how
 uninstall puts things back.

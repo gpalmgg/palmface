@@ -10,7 +10,7 @@ the installer's logic. The tests (`tests/framework.sh`, `tests/fresh-home.sh`) p
   - `copy`: a kit-owned file, copied (never symlinked, so the clone can be deleted). A different pre-existing file is backed up once, then replaced.
   - `tree`: `src` is a directory, expanded into one `copy` per file under it.
   - `block`: the `src` snippet is placed between `# >>> palmface:<layer> >>>` and `# <<< palmface:<layer> <<<` (`<!-- … -->` markers for `.md` dests), appended to `dest` (created if absent). Re-install replaces the block in place. Markers match even if an editor turned the file CRLF. Each layer gets at most one block per file; several layers may each have one.
-  - `json`: `src` is deep-merged into `dest` with jq. Objects merge recursively, the user's existing scalars win, arrays are unioned with the user's items first. jq is required only when a json line is present. A json line may carry one option as a 4th column, `drop-if:VAR=VAL:k1,k2`: when the environment variable `VAR` equals `VAL`, the top-level keys `k1`, `k2` are left out of what is merged (and out of what uninstall later removes). Any other 4th column, a 5th column, or `drop-if` naming a key the source lacks stops the install with `<layer>/layer.tsv:<line>`.
+  - `json`: `src` is deep-merged into `dest` with jq. Objects merge recursively, the user's existing scalars win, arrays are unioned with the user's items first. jq is required only when a json line is present. A json line may carry options in a 4th column, separated by spaces, in this fixed order. `drop-if:VAR=VAL:k1,k2`: when the environment variable `VAR` equals `VAL`, the top-level keys `k1`, `k2` are left out of what is merged (and out of what uninstall later removes). Then `older-key:OLD:NEW`: when the dest as it was before Palmface first touched it (the backup, or the file before the first install) is an object that has `OLD` and no usable `NEW` (`NEW` is missing, is not an object, or lacks a key the kit's `NEW` has), `NEW` is left out of what is merged, and so out of what uninstall removes. The decision reads that original, never the live file, so every re-install stores the same fragment. Any other option, a TAB in the column, `older-key` before `drop-if`, an option given twice, `drop-if` or `older-key` on a non-json line, or an option naming a key the source lacks stops the install with `<layer>/layer.tsv:<line>`.
   - `post`: `src` is a script run after the layer's files, with `dest` set to `-`. It may write only under the kit-owned roots `~/.config/palmface/` and `~/.claude/palmface/`. It must be idempotent: a re-run changes nothing. When it needs the network and the network is down, it warns and exits 0, so the install continues. It is skipped under `--no-post` and only printed under `--dry-run`. It is also skipped, with a warning, when a kit root or any directory between `$HOME` and it is a symlink. Code it fetches is pinned: the terminal layer's plugin script fetches each tmux plugin at the 40-character commit in `terminal/tmux/plugins.list`, checks `git rev-parse HEAD` against it, and refuses the plugin on a mismatch.
 - **Per-target policy.** User files are never replaced wholesale; they only get `block` or `json` lines. All kit content lives in kit-owned files under `~/.config/palmface/` or `~/.claude/palmface/` (or at Claude Code's fixed paths such as `~/.claude/skills/<name>/`, as `copy`), and blocks only point at it:
 
@@ -22,7 +22,7 @@ the installer's logic. The tests (`tests/framework.sh`, `tests/fresh-home.sh`) p
   | `~/.gitconfig` | block | `[include] path = ~/.config/palmface/git/delta.gitconfig` |
   | `~/.config/ghostty/config` | block | `config-file = ~/.config/palmface/ghostty/config` |
   | `~/.claude/CLAUDE.md` | block | `@~/.claude/palmface/CLAUDE.md` import |
-  | `~/.claude/settings.json` | json | from `claude/settings.template.json` (hooks; `voiceEnabled` and `voice.enabled`, left out with `PALMFACE_VOICE=off`) and `statusline/settings.json` (statusLine) |
+  | `~/.claude/settings.json` | json | from `claude/settings.template.json` (hooks; `voiceEnabled` and `voice.enabled`, left out with `PALMFACE_VOICE=off`; voice is also left out when the file already had `voiceEnabled` and no `voice.enabled`) and `statusline/settings.json` (statusLine) |
   | starship | none | `vibes.zsh` exports `STARSHIP_CONFIG=~/.config/palmface/starship.toml` |
   | skills, hooks, scripts | copy/tree | n/a |
 
@@ -42,6 +42,7 @@ the installer's logic. The tests (`tests/framework.sh`, `tests/fresh-home.sh`) p
   - `kit <dest> <fragment path> <sha>`, written before a json write, once per distinct fragment;
   - `edited <dest>`, written when install finds the user changed a dest since its last `done` and is about to rewrite it;
   - `done <dest> <sha256>`, written after each write. If a crash lost it and no `done` was ever recorded for that dest, the next install records it.
+  - `note <key> <value>`, facts install records for uninstall's closing notes. Three keys. `format` (value `2`) is written once, as the first line of a manifest install creates; a manifest without it is from v0.1.x and gets both notes. `path-block` is written when the terminal layer's `.zprofile` block was written or is already recorded, never for a skipped symlinked `.zprofile`. `shell-switched` is written when the zsh offer ended in a `chsh` that exited 0 with no Ctrl-C. A fact is written once, and only into a manifest that has `format`. Readers ignore any `note` key they do not know.
 
   Writes are atomic: a temp file in the same dir is renamed over `dest`.
 - **Idempotency.** A re-run with unchanged sources writes nothing: no manifest lines, no `<ts>` dir. When a dest was edited by the user since its last `done`:
@@ -49,7 +50,7 @@ the installer's logic. The tests (`tests/framework.sh`, `tests/fresh-home.sh`) p
   - `block` and `json` carry the edit into the new content.
 
   Either way an `edited` line is recorded.
-- **Uninstall.** It reads the manifest and handles each dest in reverse order. A manifest path that is not a clean relative path (a leading `/` or `~`, a `.` or `..` part, an empty part) is never acted on: it is skipped with a warning, and uninstall exits 1.
+- **Uninstall.** It reads the manifest and handles each dest in reverse order. A manifest path that is not a clean relative path (a leading `/` or `~`, a `.` or `..` part, an empty part) is never acted on: it is skipped with a warning, and uninstall exits 1. The chsh note prints only after `shell-switched`, the PATH note only after `path-block`, and both for a manifest without `format`.
   - Current sha equals the last `done` and the dest is not flagged `edited`: restore the original byte-for-byte with its mode, or delete the dest if `pre=absent`.
   - No `done` line (install crashed): stash the current file if it differs from the original, then restore.
   - Changed or `edited` after install. Every file is stashed to `uninstall-<ts>/kept/` before it is rewritten, then:

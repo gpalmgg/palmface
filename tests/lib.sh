@@ -80,6 +80,7 @@ snap_diff() { # two snapshot strings -> unified diff
 seed_home() { # a stranger's typical dotfiles, including the awkward cases
   local h=$1
   mkdir -p "$h/.claude/agents" "$h/.config/ghostty" "$h/dotfiles" "$h/Library/Application Support/Some App"
+  printf 'eval "$(/opt/homebrew/bin/brew shellenv)"\n' > "$h/.zprofile"
   printf '# my zshrc\nexport EDITOR=vim\nalias ll="ls -l"' > "$h/.zshrc" # no trailing newline
   chmod 600 "$h/.zshrc"
   printf 'set -g mouse on\n' > "$h/dotfiles/tmux.conf"

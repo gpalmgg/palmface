@@ -13,8 +13,11 @@ set -u
 . "$(dirname "$0")/lib.sh"
 
 WORK=$(mktemp -d "$TMP_ROOT/palmface-smoke.XXXXXX")
-TSOCK=$(mktemp -u /tmp/palmface-tmux.XXXXXX) # short: a unix socket path must fit in 104 bytes
-trap 'rm -rf "$WORK"; rm -f "$TSOCK"' EXIT
+TSOCK_BASE=$(mktemp -u /tmp/palmface-tmux.XXXXXX) # short: a unix socket path must fit in 104 bytes
+TSOCK="$TSOCK_BASE.0"
+# A server that was just killed is still exiting; a new one on the same socket gets lost. Each start gets its own.
+fresh_tsock() { TSOCK_N=$((${TSOCK_N:-0} + 1)); TSOCK="$TSOCK_BASE.$TSOCK_N"; }
+trap 'rm -rf "$WORK"; rm -f "$TSOCK_BASE"*' EXIT
 ERR="$WORK/stderr"
 BARE=/usr/bin:/bin
 BREW_BIN=""
@@ -172,6 +175,7 @@ if [ -n "$TMUX_BIN" ]; then
   check "reloading (prefix + r) does not grow terminal-overrides" '[ "$n1" = "$n2" ]' "$n1 -> $n2"
   TM kill-server 2> /dev/null
   printf 'set -g prefix C-Space\n' > "$WORK/user.tmux.conf"
+  fresh_tsock
   TM -f "$WORK/user.tmux.conf" new-session -d -s smoke
   TM source-file "$H/.tmux.conf"
   out=$(TM show -gv prefix 2>&1)
@@ -222,7 +226,7 @@ H=$(new_home) || exit 2
 seed_home "$H"
 S0=$(snapshot "$H")
 P="$H/.config/palmface/tmux/plugins"
-out=$(SHELL=/bin/bash PALMFACE_GIT_BASE="file://$REPOS" kit_run "$KITP" "$H" install.sh --terminal --extras 2>&1); rc=$?
+out=$(SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash PALMFACE_GIT_BASE="file://$REPOS" kit_run "$KITP" "$H" install.sh --terminal --extras 2>&1); rc=$?
 check "install --terminal --extras (posts on) exits 0" '[ $rc -eq 0 ]' "$out"
 check "a bash login shell gets the zsh warning exactly once (install up front; shell-check.sh does not repeat it)" \
   '[ "$(printf "%s\n" "$out" | grep -c "your login shell is /bin/bash, not zsh")" = 1 ] && [ "$(printf "%s\n" "$out" | grep -n "not zsh" | head -1 | cut -d: -f1)" = 1 ]' "$out"
@@ -236,7 +240,7 @@ check "a seeded Ghostty setting gets the 'overridden' note" \
 check "no half-finished clones left behind" '[ -z "$(find "$P" -maxdepth 1 -name ".*palmface-clone*")" ]'
 check "nothing written to the old ~/.tmux/plugins" '[ ! -e "$H/.tmux/plugins" ]'
 S1=$(snapshot "$H")
-out=$(SHELL=/bin/zsh PALMFACE_GIT_BASE="file://$REPOS" kit_run "$KITP" "$H" install.sh --terminal --extras 2>&1); rc=$?
+out=$(SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/zsh PALMFACE_GIT_BASE="file://$REPOS" kit_run "$KITP" "$H" install.sh --terminal --extras 2>&1); rc=$?
 S=$(snapshot "$H")
 check "second install (posts on) changes nothing and fetches nothing" \
   '[ $rc -eq 0 ] && [ "$S" = "$S1" ] && ! printf "%s" "$out" | grep -qE "fetched|cloned"' "$out$(snap_diff "$S1" "$S")"
@@ -245,11 +249,13 @@ TMUX_BIN=$(tool tmux)
 if [ -n "$TMUX_BIN" ]; then
   # The seeded ~/.tmux.conf is a symlink (skipped by install), so load Palmface's file directly.
   TP() { env -i HOME="$H" PATH="$(dirname "$TMUX_BIN"):$BARE" TERM=xterm-256color STARSHIP_CACHE="$WORK/starship-cache" "$TMUX_BIN" -S "$TSOCK" "$@"; }
+  fresh_tsock
   TP -f "$H/.config/palmface/tmux/tmux.conf" new-session -d -s smoke
   out=$(TP show -gv @palmface-test-order 2>&1)
   check "tmux runs the plugins from the kit folder, in plugins.list order" '[ "$out" = "rose-pine resurrect continuum " ]' "$out"
   TP kill-server 2> /dev/null
   mkdir -p "$H/.tmux/plugins/tmux-resurrect" # as if your own tpm already had it
+  fresh_tsock
   TP -f "$H/.config/palmface/tmux/tmux.conf" new-session -d -s smoke
   out=$(TP show -gv @palmface-test-order 2>&1)
   check "a plugin your own tpm already has is not loaded twice" '[ "$out" = "rose-pine continuum " ]' "$out"
@@ -312,7 +318,7 @@ check "XDG git and tmux users get a note about the new home dotfiles" \
 check "offline: install still exits 0" '[ $rc -eq 0 ]' "$out"
 check "offline: one warning, and no plugin or partial clone on disk" \
   '[ "$(printf "%s\n" "$out" | grep -c "could not clone")" = 1 ] && [ -z "$(ls -A "$P" 2> /dev/null)" ]' "$out$(ls -A "$P" 2>&1)"
-out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/zsh ZDOTDIR="$H/zdot" /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1)
+out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/zsh ZDOTDIR="$H/zdot" /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1)
 check "a ZDOTDIR zsh gets told where to add the source line, .zprofile included" \
   'printf "%s" "$out" | grep -qF "your zsh reads $H/zdot/.zshrc and $H/zdot/.zprofile, not ~/.zshrc and ~/.zprofile" && printf "%s" "$out" | grep -qF "add this line to $H/zdot/.zshrc:  source ~/.config/palmface/zsh/vibes.zsh"' "$out"
 if [ -f "$H/.config/palmface/zsh/paths.zsh" ]; then pz=1; else pz=0; fi
@@ -350,19 +356,28 @@ echo "4. the login shell: one warning up front, and the chsh offer on a terminal
 # the first line of input, so it cannot answer the prompt.
 STUB="$WORK/stub"
 mkdir -p "$STUB"
-printf '#!/bin/bash\necho "$@" >> "%s/chsh.log"\nexit ${STUB_RC:-0}\n' "$STUB" > "$STUB/chsh"
+printf '#!/bin/bash\necho "$@" >> "%s/chsh.log"\nif [ -n "${STUB_WAIT:-}" ]; then echo chsh-waiting; sleep 30; fi\nexit ${STUB_RC:-0}\n' "$STUB" > "$STUB/chsh"
 chmod 755 "$STUB/chsh"
 cat > "$WORK/offer.exp" << 'EXP'
-# reply, install args...: install.sh on a pty; answer each [Y/n] with reply ("EOF" sends Ctrl-D)
+# reply, install args...: install.sh on a pty; answer each [Y/n] with reply ("EOF" sends Ctrl-D,
+# "INT" sends Ctrl-C at the prompt, "YINT" answers y and sends Ctrl-C once chsh is waiting).
+# With OFFER_HARNESS set, that bash script is spawned instead of install.sh (the trap harness).
 set timeout 120
 set reply [lindex $argv 0]
-spawn /bin/bash $env(KIT)/install.sh {*}[lrange $argv 1 end]
+if {[info exists env(OFFER_HARNESS)]} { set target $env(OFFER_HARNESS) } else { set target $env(KIT)/install.sh }
+spawn /bin/bash $target {*}[lrange $argv 1 end]
 expect {
-  -re {\[Y/n\] } { if {$reply eq "EOF"} { send -- "\004" } else { send -- "$reply\r" }; exp_continue }
+  -re {\[Y/n\] } {
+    if {$reply eq "EOF"} { send -- "\004" } elseif {$reply eq "INT"} { send -- "\003" } elseif {$reply eq "YINT"} { send -- "y\r" } else { send -- "$reply\r" }
+    exp_continue
+  }
+  -re {chsh-waiting} { send -- "\003"; exp_continue }
   timeout { puts "\nexpect: timed out"; exit 98 }
   eof
 }
 catch wait result
+# wait reports 0 at index 3 for a process killed by a signal; never let that read as success
+if {[lindex $result 4] eq "CHILDKILLED"} { if {[lindex $result 5] eq "SIGINT"} { exit 130 } else { exit 97 } }
 exit [lindex $result 3]
 EXP
 OUT="$WORK/offer.out"
@@ -371,7 +386,7 @@ offer() { # reply, install args...: on a pty in a fresh fake home; LOGIN_SHELL, 
   H=$(new_home) || exit 2
   : > "$STUB/chsh.log"
   env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u ZDOTDIR \
-    KIT="$KIT" HOME="$H" SHELL="${LOGIN_SHELL:-/bin/bash}" STUB_RC="${STUB_RC:-0}" \
+    KIT="$KIT" HOME="$H" SHELL="${LOGIN_SHELL:-/bin/bash}" STUB_RC="${STUB_RC:-0}" STUB_WAIT="${STUB_WAIT:-}" \
     PALMFACE_REAL_HOME="${REAL-$H}" PALMFACE_USER_SHELL="${USHELL:-/bin/bash}" PALMFACE_CHSH_CMD="$STUB/chsh" \
     /usr/bin/expect -f "$WORK/offer.exp" "$@" > "$OUT" 2>&1
 }
@@ -381,7 +396,7 @@ H=$(new_home) || exit 2
 
 # AC-1: the warning, without a prompt
 : > "$STUB/chsh.log"
-out=$(SHELL=/bin/bash PALMFACE_CHSH_CMD=$STUB/chsh kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1); rc=$?
+out=$(SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash PALMFACE_CHSH_CMD=$STUB/chsh kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1); rc=$?
 check "AC-1 bash, stdin closed: install exits 0 with the warning exactly once, as its first line" \
   '[ $rc -eq 0 ] && [ "$(printf "%s\n" "$out" | grep -c "your login shell is /bin/bash, not zsh")" = 1 ] && printf "%s\n" "$out" | head -1 | grep -q "not zsh"' "$out"
 check "AC-1 bash, stdin closed: no prompt, no chsh call" \
@@ -389,17 +404,166 @@ check "AC-1 bash, stdin closed: no prompt, no chsh call" \
 out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1); rc=$?
 NOTE1='note: uninstall does not change your shell back; chsh -s /bin/bash if you want'
 NOTE2='note: if claude is not found afterwards: echo '\''export PATH="$HOME/.local/bin:$PATH"'\'' >> ~/.zprofile'
-check "uninstall says it leaves the shell alone, and how to put claude back on PATH" \
-  '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -qxF "$NOTE1" && printf "%s\n" "$out" | grep -qxF "$NOTE2"' "$out"
+check "uninstall, offer not taken: exit 0, the PATH note only (no chsh note)" \
+  '[ $rc -eq 0 ] && ! printf "%s\n" "$out" | grep -qxF "$NOTE1" && printf "%s\n" "$out" | grep -qxF "$NOTE2"' "$out"
+rm_home "$H"
+
+# AC-3: uninstall prints a note only when it applies (facts are manifest `note` lines)
+nhas() { printf '%s\n' "$out" | grep -qxF "$1"; } # out has this exact line
+H=$(new_home) || exit 2
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --claude --no-post < /dev/null > /dev/null 2>&1; irc=$?
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1); rc=$?
+check "AC-3 claude-only: neither note" '[ $irc -eq 0 ] && [ $rc -eq 0 ] && printf "%s\n" "$out" | grep -q "^uninstalled: " && ! nhas "$NOTE1" && ! nhas "$NOTE2"' "irc=$irc rc=$rc $out"
 rm_home "$H"
 H=$(new_home) || exit 2
-out=$(SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --claude --no-post < /dev/null 2>&1); rc=$?
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1)
+check "AC-3 terminal, offer not taken: the PATH note only" '! nhas "$NOTE1" && nhas "$NOTE2"' "$out"
+check "AC-3 after a clean uninstall the state dir is gone" '[ ! -e "$H/.palmface-backup" ]' "$(ls -A "$H" 2>&1)"
+rm_home "$H"
+H=$(new_home) || exit 2
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+printf 'note\tshell-switched\t1\n' >> "$H/.palmface-backup/manifest.tsv"
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1)
+check "AC-3 shell switched (marker written the way install writes it): both notes" 'nhas "$NOTE1" && nhas "$NOTE2"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+grep -v '^note' "$H/.palmface-backup/manifest.tsv" > "$H/m.tmp" && mv "$H/m.tmp" "$H/.palmface-backup/manifest.tsv"
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1)
+check "AC-3 a v0.1.x manifest (no note lines): both notes, as today" 'nhas "$NOTE1" && nhas "$NOTE2"' "$out"
+rm_home "$H"
+
+# notes written once; dry runs write nothing and print no notes
+H=$(new_home) || exit 2
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+M="$H/.palmface-backup/manifest.tsv"
+n1=$(wc -l < "$M" | tr -d ' ')
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+n2=$(wc -l < "$M" | tr -d ' ')
+check "AC-3 written once: a second identical install leaves the manifest's line count unchanged" '[ "$n1" = "$n2" ]' "before=$n1 after=$n2"
+grep -v "^note.path-block" "$M" > "$M.tmp" && mv "$M.tmp" "$M" # as if install died between the .zprofile write and its note
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+n3=$(wc -l < "$M" | tr -d ' ')
+check "AC-3 write-ahead: a lost path-block note is added back by the next, unchanged install (and only it)" \
+  '[ "$(grep -c "^note.path-block" "$M")" = 1 ] && [ "$n3" = "$n2" ]' "before=$n2 after=$n3 $(grep '^note' "$M")"
+out=$(kit_run "$KIT" "$H" uninstall.sh --dry-run 2>&1)
+check "AC-3 uninstall --dry-run prints neither note" '! nhas "$NOTE1" && ! nhas "$NOTE2"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --dry-run < /dev/null > /dev/null 2>&1
+check "AC-3 --dry-run install into a fresh home writes no state dir (so no note line)" '[ ! -e "$H/.palmface-backup" ]' "$(ls -A "$H" 2>&1)"
+rm_home "$H"
+
+# a symlinked .zprofile is skipped by install: no path-block note, no PATH note
+H=$(new_home) || exit 2
+printf 'export A=1\n' > "$H/real-zprofile"
+ln -s real-zprofile "$H/.zprofile"
+SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+check "AC-3 symlinked .zprofile: the manifest has no path-block note" \
+  '[ -f "$H/.palmface-backup/manifest.tsv" ] && ! grep -q "^note.path-block" "$H/.palmface-backup/manifest.tsv"' "$(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1)
+check "AC-3 symlinked .zprofile: uninstall prints no PATH note" '! nhas "$NOTE2"' "$out"
+rm_home "$H"
+
+# a manifest written by the v0.1.1 tree (commit 7ee213a)
+OLD="$WORK/old-tree"
+mkdir -p "$OLD"
+OLD_OK=0
+if git -C "$KIT" cat-file -e '7ee213a^{commit}' 2> /dev/null && git -C "$KIT" archive 7ee213a | tar -x -C "$OLD"; then OLD_OK=1; fi
+if [ "$OLD_OK" = 1 ]; then
+  H=$(new_home) || exit 2
+  S0=$(snapshot "$H")
+  SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$OLD" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+  out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1); rc=$?
+  S=$(snapshot "$H")
+  check "AC-3 a v0.1.1-tree manifest: v0.2 uninstall exits 0, prints both notes, restores the home exactly" \
+    '[ $rc -eq 0 ] && nhas "$NOTE1" && nhas "$NOTE2" && [ "$S" = "$S0" ]' "rc=$rc $out
+$(snap_diff "$S0" "$S")"
+  rm_home "$H"
+  H=$(new_home) || exit 2
+  SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$OLD" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1
+  SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1; irc=$?
+  check "AC-3 upgrade over an old manifest: no note line is added" \
+    '[ $irc -eq 0 ] && [ -f "$H/.palmface-backup/manifest.tsv" ] && ! grep -q "^note" "$H/.palmface-backup/manifest.tsv"' "irc=$irc $(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
+  out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1)
+  check "AC-3 upgrade over an old manifest: uninstall prints both notes" 'nhas "$NOTE1" && nhas "$NOTE2"' "$out"
+  rm_home "$H"
+else
+  check "AC-3 a v0.1.1-tree manifest: both notes, home restored exactly" '[ "$OLD_OK" = 1 ]' "needs commit 7ee213a (a full clone)"
+  check "AC-3 upgrade over an old manifest: no note added, both notes" '[ "$OLD_OK" = 1 ]' "needs commit 7ee213a (a full clone)"
+fi
+
+# the contract names the three keys
+check "AC-3 docs/contracts.md names the note keys (format, path-block, shell-switched)" \
+  'grep -q "path-block" "$KIT/docs/contracts.md" && grep -q "shell-switched" "$KIT/docs/contracts.md" && grep -q "^  - .note <key> <value>.*.format." "$KIT/docs/contracts.md"' "$(grep -n 'note' "$KIT/docs/contracts.md" | head -5)"
+H=$(new_home) || exit 2
+out=$(SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --claude --no-post < /dev/null 2>&1); rc=$?
 check "AC-1 --claude only: no warning, no prompt" \
   '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh" && ! printf "%s" "$out" | grep -q "\[Y/n\]"' "$out"
 rm_home "$H"
 H=$(new_home) || exit 2
-out=$(SHELL=/bin/zsh kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1); rc=$?
+out=$(SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/zsh kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1); rc=$?
 check "AC-1 zsh login shell: no \"not zsh\" text" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh"' "$out"
+rm_home "$H"
+
+# AC-1: the account record decides the warning, $SHELL only when the record is empty
+H=$(new_home) || exit 2
+out=$(SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/zsh kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1); rc=$?
+check "AC-1 SHELL=bash, account zsh: no not-zsh line (install)" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/bash kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1)
+check "AC-1 SHELL=zsh, account bash: warned once, naming bash (install)" \
+  '[ "$(printf "%s\n" "$out" | grep -c "your login shell is /bin/bash, not zsh")" = 1 ]' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/zsh /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1); rc=$?
+check "AC-1 post step alone, SHELL=bash, account zsh: no not-zsh line" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh"' "$out"
+out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/bash /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1)
+check "AC-1 post step alone, SHELL=zsh, account bash: warned once, naming bash" \
+  '[ "$(printf "%s\n" "$out" | grep -c "your login shell is /bin/bash, not zsh")" = 1 ]' "$out"
+# An empty record falls back to $SHELL; PATH=/var/empty hides dscl so the tester's real account is never read.
+out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/bash PALMFACE_USER_SHELL= PATH=/var/empty /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1)
+check "AC-1 empty account record falls back to SHELL=bash: warned once, naming bash" \
+  '[ "$(printf "%s\n" "$out" | grep -c "your login shell is /bin/bash, not zsh")" = 1 ]' "$out"
+out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/zsh PALMFACE_USER_SHELL= PATH=/var/empty /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1); rc=$?
+check "AC-1 empty account record falls back to SHELL=zsh: no warning" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh"' "$out"
+# zsh is recognised by name, not by path
+out=$(env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/bash PALMFACE_USER_SHELL=/opt/homebrew/bin/zsh /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1); rc=$?
+check "AC-1 account shell /opt/homebrew/bin/zsh (SHELL=bash): no warning from the post step" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(SHELL=/bin/bash PALMFACE_USER_SHELL=/opt/homebrew/bin/zsh kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null 2>&1); rc=$?
+check "AC-1 account shell /opt/homebrew/bin/zsh (SHELL=bash): no warning from install" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh"' "$out"
+rm_home "$H"
+
+# AC-1 lint (stress-test R3): a test line that runs the installer and sets SHELL= must also set
+# PALMFACE_USER_SHELL=, or the suite would depend on the account shell of whoever runs it.
+lint_shell_env() { # files...: print file:line for each logical line that sets a bare SHELL= and runs the installer without the record
+  awk '
+    function judge(   bare, runs, rec) {
+      bare = "(^|[^A-Za-z0-9_])SHELL="
+      runs = "(kit_run|sealed|offer|install[.]sh|shell-check[.]sh)"
+      rec = "PALMFACE_USER_SHELL="
+      if (buf ~ bare && buf ~ runs && buf !~ rec) print FILENAME ":" start ": " substr(buf, 1, 100)
+      buf = ""
+    }
+    FNR == 1 { buf = "" }
+    { if (buf == "") start = FNR
+      if ($0 ~ /\\$/) { buf = buf substr($0, 1, length($0) - 1); next }
+      buf = buf $0; judge() }
+    END { if (buf != "") judge() }' "$@"
+}
+out=$(lint_shell_env "$KIT"/tests/*.sh)
+check "AC-1 lint: no test line sets SHELL= for an installer run without PALMFACE_USER_SHELL=" '[ -z "$out" ]' "$out"
+cp "$KIT/tests/smoke-terminal.sh" "$WORK/broken-smoke.sh"
+sed -i.bak 's|^out=$(SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/zsh PALMFACE_GIT_BASE|out=$(SHELL=/bin/zsh PALMFACE_GIT_BASE|' "$WORK/broken-smoke.sh"
+bl=$(grep -n '^out=$(SHELL=/bin/zsh PALMFACE_GIT_BASE' "$WORK/broken-smoke.sh" | cut -d: -f1)
+out=$(lint_shell_env "$WORK/broken-smoke.sh")
+check "AC-1 lint: names a deliberately broken copy of one line (and only that line)" \
+  '[ -n "$bl" ] && [ "$(printf "%s\n" "$out" | wc -l | tr -d " ")" = 1 ] && printf "%s\n" "$out" | grep -q "^$WORK/broken-smoke.sh:$bl: "' "bl=$bl out=$out"
+H=$(new_home) || exit 2
 offer y --terminal --dry-run; rc=$?
 check "AC-1 --dry-run on a terminal, every other condition met: no prompt, the chsh stub never called" \
   '[ $rc -eq 0 ] && [ "$(prompts)" = 0 ] && ! called && grep -aq "not zsh" "$OUT"' "rc=$rc $(cat "$OUT" "$STUB/chsh.log")"
@@ -408,13 +572,13 @@ check "AC-1 a fake HOME without PALMFACE_REAL_HOME, on a terminal: no prompt, no
   '[ $rc -eq 0 ] && [ "$(prompts)" = 0 ] && ! called' "rc=$rc $(cat "$OUT" "$STUB/chsh.log")"
 # Post scripts on, ZDOTDIR set (kit_run drops ZDOTDIR, so the env is spelled out), offline.
 guard_home "$H"
-out=$(env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME HOME="$H" SHELL=/bin/bash \
+out=$(env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME HOME="$H" SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash \
   ZDOTDIR="$H/zd" PALMFACE_GIT_BASE="file://$WORK/no-such-dir" /bin/bash "$KIT/install.sh" --terminal < /dev/null 2>&1); rc=$?
 check "AC-1 posts on: shell-check.sh still prints the ZDOTDIR text, .zprofile included" \
   '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "your zsh reads $H/zd/.zshrc and $H/zd/.zprofile" && printf "%s" "$out" | grep -q "run   terminal/post/shell-check.sh"' "$out"
 check "AC-1 posts on: the login-shell warning still appears exactly once" \
   '[ "$(printf "%s\n" "$out" | grep -c "not zsh")" = 1 ]' "$out"
-SC() { env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/bash ZDOTDIR="$H/zd" "$@" /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1; }
+SC() { env -i HOME="$H" PALMFACE_HOME="$H" SHELL=/bin/bash PALMFACE_USER_SHELL=/bin/bash ZDOTDIR="$H/zd" "$@" /bin/bash "$KIT/terminal/post/shell-check.sh" 2>&1; }
 out=$(SC PALMFACE_SHELL_CHECKED=1); rc=$?
 check "shell-check.sh with PALMFACE_SHELL_CHECKED=1: no login-shell part, the ZDOTDIR part stays" \
   '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -q "not zsh" && printf "%s" "$out" | grep -q "your zsh reads $H/zd/.zshrc"' "$out"
@@ -430,18 +594,29 @@ check "AC-2 y: one prompt, the stub logged -s /bin/zsh once, and the switched li
   "$(cat "$OUT" "$STUB/chsh.log" 2>&1)"
 check "AC-2 the prompt comes after the install's own output" \
   'tr -d "\r" < "$OUT" | grep -anE "^(copy|block)  ~/|\[Y/n\]" | tail -1 | grep -q "\[Y/n\]"' "$(cat "$OUT")"
+check "AC-2 y: the done: line comes before the prompt (the first done:/prompt line is done:)" \
+  'tr -d "\r" < "$OUT" | grep -anE "^done: |\[Y/n\]" | head -1 | grep -q "done: "' "$(cat "$OUT")"
+check "AC-3 y: the manifest has the exact line note<TAB>shell-switched<TAB>1" \
+  'grep -qxF "$(printf "note\tshell-switched\t1")" "$H/.palmface-backup/manifest.tsv"' "$(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
+out=$(kit_run "$KIT" "$H" uninstall.sh 2>&1)
+check "AC-3 y: uninstall prints both notes" 'nhas "$NOTE1" && nhas "$NOTE2"' "$out"
 offer '' --terminal --no-post; rc=$?
 check "AC-2 a bare Return runs chsh (the default is yes)" \
   '[ $rc -eq 0 ] && grep -qx -- "-s /bin/zsh" "$STUB/chsh.log"' "$(cat "$OUT" "$STUB/chsh.log" 2>&1)"
+noswitch() { [ -f "$H/.palmface-backup/manifest.tsv" ] && ! grep -q "^note.shell-switched" "$H/.palmface-backup/manifest.tsv"; } # a manifest, without the fact
+check "AC-3 a bare Return that switched: the shell-switched note is recorded" '! noswitch' "$(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
 offer n --terminal --no-post; rc=$?
 check "AC-2 n: no chsh call, and the kept-your-shell line" \
   '[ $rc -eq 0 ] && ! called && grep -aq "kept your shell; to switch later: chsh -s /bin/zsh" "$OUT"' "$(cat "$OUT" "$STUB/chsh.log" 2>&1)"
+check "AC-3 n: no shell-switched note" 'noswitch' "$(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
 STUB_RC=1 offer y --terminal --no-post; rc=$?
 check "AC-2 chsh exits 1: install still exits 0 and prints the manual chsh line" \
   '[ $rc -eq 0 ] && called && grep -aq "chsh did not run; later: chsh -s /bin/zsh" "$OUT"' "rc=$rc $(cat "$OUT")"
+check "AC-3 chsh exits 1: no shell-switched note" 'noswitch' "$(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
 offer EOF --terminal --no-post; rc=$?
 check "AC-2 EOF (Ctrl-D) at the prompt: no chsh call, kept your shell" \
   '[ $rc -eq 0 ] && [ "$(prompts)" = 1 ] && ! called && grep -aq "kept your shell" "$OUT"' "rc=$rc $(cat "$OUT" "$STUB/chsh.log" 2>&1)"
+check "AC-3 EOF: no shell-switched note" 'noswitch' "$(cat "$H/.palmface-backup/manifest.tsv" 2>&1)"
 rm_home "$H"
 H=$(new_home) || exit 2
 : > "$STUB/chsh.log"
@@ -455,6 +630,97 @@ check "AC-2 the account shell is already zsh: no prompt, no chsh call" \
 LOGIN_SHELL=/usr/local/bin/fish USHELL=/usr/local/bin/fish offer y --terminal --no-post; rc=$?
 check "AC-2 a fish shell: the warning, but no prompt and no chsh call" \
   '[ $rc -eq 0 ] && grep -aq "your login shell is /usr/local/bin/fish, not zsh" "$OUT" && [ "$(prompts)" = 0 ] && ! called' "rc=$rc $(cat "$OUT")"
+
+# AC-2: a dry run prints its closing line and never prompts
+offer y --terminal --dry-run; rc=$?
+check "AC-2 --dry-run: the closing dry run: line is printed, no prompt, the stub never called" \
+  '[ $rc -eq 0 ] && tr -d "\r" < "$OUT" | grep -aqE "^dry run: [0-9]+ to write, [0-9]+ already up to date, [0-9]+ skipped" && [ "$(prompts)" = 0 ] && ! called' \
+  "rc=$rc $(cat "$OUT" "$STUB/chsh.log" 2>&1)"
+
+# AC-2: Ctrl-C at the prompt (INT) and inside chsh (YINT): done: survives, nothing is switched.
+# An empty home's snapshot is the empty string; a fresh home is empty, so uninstall must return to it.
+t=$(new_home) || exit 2
+EMPTY_SNAP=$(snapshot "$t")
+rm_home "$t"
+interrupt_checks() { # label, reply, STUB_WAIT, expect the stub to have been called (1/0)
+  local label=$1 rc s1 s2 f="$WORK/int.out"
+  STUB_WAIT="$3" offer "$2" --terminal --no-post; rc=$?
+  tr -d '\r' < "$OUT" > "$f"
+  check "AC-2 $label: exit 0 (a killed installer never reads as success)" '[ $rc -eq 0 ]' "rc=$rc $(cat "$f")"
+  check "AC-2 $label: done: printed, with the undo line" 'grep -aq "^done: " "$f" && grep -aq "undo any time" "$f"' "$(cat "$f")"
+  check "AC-2 $label: done: comes before the prompt" 'grep -anE "^done: |\[Y/n\]" "$f" | head -1 | grep -q "done: "' "$(cat "$f")"
+  check "AC-2 $label: shell not switched" 'grep -aq "shell not switched" "$f"' "$(cat "$f")"
+  if [ "$4" = 1 ]; then
+    check "AC-2 $label: the stub was reached (it logged -s /bin/zsh)" 'grep -qx -- "-s /bin/zsh" "$STUB/chsh.log"' "$(cat "$STUB/chsh.log" 2>&1)"
+  else
+    check "AC-2 $label: chsh never ran (stub log empty)" '! called' "$(cat "$STUB/chsh.log" 2>&1)"
+  fi
+  check "AC-2 $label: files intact (uninstaller executable, terminal block in .zshrc)" \
+    '[ -x "$H/.palmface-backup/uninstall.sh" ] && grep -q "palmface:terminal" "$H/.zshrc"' "$(ls -A "$H")"
+  check "AC-2 $label: no \"shell switched\" line and no shell-switched note" \
+    '! grep -aq "shell switched" "$f" && ! grep -aq "shell-switched" "$H/.palmface-backup/manifest.tsv"' "$(cat "$f")"
+  s1=$(snapshot "$H")
+  kit_run "$KIT" "$H" install.sh --terminal --no-post < /dev/null > /dev/null 2>&1; rc=$?
+  s2=$(snapshot "$H")
+  check "AC-2 $label: a following install changes nothing" '[ $rc -eq 0 ] && [ "$s1" = "$s2" ]' "rc=$rc $(snap_diff "$s1" "$s2")"
+  kit_run "$KIT" "$H" uninstall.sh < /dev/null > /dev/null 2>&1; rc=$?
+  s2=$(snapshot "$H")
+  check "AC-2 $label: uninstall then restores the empty home" '[ $rc -eq 0 ] && [ "$s2" = "$EMPTY_SNAP" ]' "rc=$rc $(snap_diff "$EMPTY_SNAP" "$s2")"
+}
+interrupt_checks "Ctrl-C at the prompt" INT "" 0
+interrupt_checks "Ctrl-C during chsh" YINT 1 1
+
+# AC-2 trap harness (AF-015): offer_zsh is cut out of install.sh with sed and run for real. The
+# stubs stand in for what main provides: say (prints the line), has_layer (H_LAYER), account_shell
+# (H_ACCT) and record (logs the line). It reads DRY_RUN, HOME, PALMFACE_REAL_HOME, PALMFACE_CHSH_CMD
+# and OFFER_INT. After one path (its first argument) it prints TRAP[<trap -p INT>]: empty means the
+# INT trap was cleared. The tty paths run under offer.exp (OFFER_HARNESS), the no-tty path directly.
+cat > "$WORK/trap-harness.sh" << 'HARNESS'
+#!/bin/bash
+# usage: trap-harness.sh PATH   (needs KIT, HOME, PALMFACE_REAL_HOME, PALMFACE_CHSH_CMD, HARNESS_TMP)
+eval "$(sed -n '/^offer_zsh() {/,/^}/p' "$KIT/install.sh")"
+say() { printf '%s\n' "$*"; }
+has_layer() { [ "$H_LAYER" = 1 ]; }
+account_shell() { printf '%s\n' "$H_ACCT"; }
+record() { printf 'record: %s\n' "$*"; }
+add_note() { printf 'note: %s\n' "$*"; }
+DRY_RUN=0 H_LAYER=1 H_ACCT=/bin/bash OFFER_INT=0
+case $1 in
+  dry) DRY_RUN=1 ;;
+  nolayer) H_LAYER=0 ;;
+  nothome) export PALMFACE_REAL_HOME=/var/empty/not-this-home ;;
+  notbash) H_ACCT=/bin/zsh ;;
+esac
+offer_zsh
+rc=$?
+trap -p INT > "$HARNESS_TMP"
+printf 'TRAP[%s]\n' "$(cat "$HARNESS_TMP")"
+exit $rc
+HARNESS
+trapcase() { # description, reply, path: run the harness path on a pty; it must exit 0 and print TRAP[]
+  local rc m
+  HARNESS_TMP="$WORK/trap.out" OFFER_HARNESS="$WORK/trap-harness.sh" offer "$2" "$3"; rc=$?
+  m=$(tr -d '\r' < "$OUT" | grep -ao 'TRAP\[[^]]*\]')
+  check "AC-2 trap cleared, $1: harness exit 0 and TRAP[] printed" '[ $rc -eq 0 ] && [ "$m" = "TRAP[]" ]' "rc=$rc marker=[$m] $(cat "$OUT")"
+}
+trapcase "dry run" y dry
+trapcase "no terminal layer" y nolayer
+trapcase "not the account's home" y nothome
+trapcase "account shell is zsh (not bash)" y notbash
+trapcase "y, chsh succeeds" y y
+STUB_RC=1 trapcase "y, chsh fails" y y
+trapcase "n" n n
+trapcase "EOF (Ctrl-D)" EOF eof
+trapcase "Ctrl-C at the prompt" INT int
+STUB_WAIT=1 trapcase "Ctrl-C during chsh" YINT yint
+rm_home "$H"
+H=$(new_home) || exit 2
+: > "$STUB/chsh.log"
+out=$(env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_STATE_HOME -u XDG_CACHE_HOME -u ZDOTDIR \
+  KIT="$KIT" HOME="$H" PALMFACE_REAL_HOME="$H" PALMFACE_CHSH_CMD="$STUB/chsh" HARNESS_TMP="$WORK/trap.out" \
+  /bin/bash "$WORK/trap-harness.sh" notty < /dev/null 2>&1); rc=$?
+m=$(printf '%s\n' "$out" | grep -ao 'TRAP\[[^]]*\]')
+check "AC-2 trap cleared, no tty (stdin /dev/null): harness exit 0 and TRAP[] printed" '[ $rc -eq 0 ] && [ "$m" = "TRAP[]" ]' "rc=$rc marker=[$m] $out"
 rm_home "$H"
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -555,6 +821,40 @@ check "install --terminal --no-post (greeting fixture) exits 0" '[ $rc -eq 0 ]' 
 g=$(greet_in "$H" 'echo reached-$((6*7))')
 check "greeting has no camp line on a terminal-only install (no launcher)" \
   '[ "$(ncamp "$g")" = 0 ] && printf "%s" "$g" | grep -q "reached-42"' "$g"
+rm_home "$H"
+
+# A camp alias of the user's own (AC-4). Terminal-only: no launcher function exists, so only the alias counts.
+H=$(new_home) || exit 2
+kit_run "$KIT" "$H" install.sh --terminal --no-post > /dev/null 2>&1
+printf "\nalias camp='echo mine'\n" >> "$H/.zshrc"
+g=$(greet_in "$H" camp)
+check "a camp alias of the user's own, terminal-only install: camp line shows and camp prints mine" \
+  '[ "$(ncamp "$g")" = 1 ] && printf "%s" "$g" | grep -qx "mine"' "$g"
+g=$(greet_in "$H" 'echo reached-$((6*7))' PALMFACE_LAUNCHER=off)
+check "a camp alias with PALMFACE_LAUNCHER=off (terminal-only): no camp line" \
+  '[ "$(ncamp "$g")" = 0 ] && printf "%s" "$g" | grep -q "reached-42"' "$g"
+g=$(env -i HOME="$H" PATH=/usr/bin:/bin TERM=xterm-256color /bin/zsh -i -c 'camp' 2> /dev/null)
+check "AC-4 user alias camp (terminal only, no launcher function): camp prints mine" 'printf "%s" "$g" | grep -qx mine' "$g"
+rm_home "$H"
+# The alias first in .zshrc, extras installed after it: the launcher sees the alias and defines no function.
+H=$(new_home) || exit 2
+printf "alias camp='echo mine'\n" > "$H/.zshrc"
+out=$(kit_run "$KIT" "$H" install.sh --terminal --extras --no-post 2>&1); rc=$?
+check "install --terminal --extras --no-post with a camp alias already in .zshrc exits 0" '[ $rc -eq 0 ]' "$out"
+g=$(greet_in "$H" camp)
+check "a camp alias placed before the palmface blocks (extras installed): camp line shows once and camp prints mine" \
+  '[ "$(ncamp "$g")" = 1 ] && printf "%s" "$g" | grep -qx "mine"' "$g"
+check "a camp alias placed before the palmface blocks (extras installed): the launcher loads without a zsh error" \
+  '! printf "%s" "$g" | grep -qE "parse error|defining function based on alias"' "$g"
+rm_home "$H"
+# Extras installed, the alias after the blocks: a launcher function exists too, still exactly one line.
+H=$(new_home) || exit 2
+out=$(kit_run "$KIT" "$H" install.sh --terminal --extras --no-post 2>&1); rc=$?
+check "install --terminal --extras --no-post (alias-after fixture) exits 0" '[ $rc -eq 0 ]' "$out"
+printf "\nalias camp='echo mine'\n" >> "$H/.zshrc"
+g=$(greet_in "$H" camp)
+check "a camp alias after the palmface blocks (extras installed): camp line shows exactly once" \
+  '[ "$(ncamp "$g")" = 1 ]' "$g"
 rm_home "$H"
 
 summary "smoke-terminal"

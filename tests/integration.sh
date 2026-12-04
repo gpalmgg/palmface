@@ -71,7 +71,7 @@ run_line() { # fake home, block name, line: one README line typed into an intera
   local h=$1 name=$2 line=$3
   rm -f "$WORK/rc" "$WORK/cwd"
   OUT=$(printf '%s\n' 'cd -- "$KCWD" || exit 99' "$line" 'print -r -- $? > "$KRC"; pwd > "$KPWD"; exit' |
-    sealed "$h" PATH="$STUB:${BREW_BIN:+$BREW_BIN:}/usr/bin:/bin:/usr/sbin:/sbin" SHELL=/bin/zsh \
+    sealed "$h" PATH="$STUB:${BREW_BIN:+$BREW_BIN:}/usr/bin:/bin:/usr/sbin:/sbin" SHELL=/bin/zsh PALMFACE_USER_SHELL=/bin/zsh \
       USER="$(id -un)" LANG=en_US.UTF-8 TMPDIR="$TMPW" PS1= PS2= PROMPT_EOL_MARK= \
       KCWD="$CWD" KRC="$WORK/rc" KPWD="$WORK/cwd" /bin/zsh -f -i 2>&1)
   RC=98 # zsh never reached the line after it

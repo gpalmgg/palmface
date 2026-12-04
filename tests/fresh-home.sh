@@ -28,6 +28,11 @@ for seed in empty seeded; do
   out=$(kit_run "$KIT" "$H" install.sh "$@" 2>&1); rc=$?
   check "install exits 0" '[ $rc -eq 0 ]' "$out"
   check_manifest "$H"
+  if [ "$seed" = seeded ]; then
+    want=0; for a in "$@"; do case $a in --terminal|--all) want=1 ;; esac; done
+    check "seeded: the user's brew line is still the first line of .zprofile" '[ "$(head -1 "$H/.zprofile")" = "eval \"\$(/opt/homebrew/bin/brew shellenv)\"" ]' "$(cat "$H/.zprofile")"
+    check "seeded: .zprofile holds the palmface block $want time(s)" '[ "$(grep -c "^# >>> palmface:terminal >>>" "$H/.zprofile")" = "$want" ]' "$(cat "$H/.zprofile")"
+  fi
   S1=$(snapshot "$H")
 
   out=$(kit_run "$KIT" "$H" install.sh "$@" 2>&1); rc=$?

@@ -5,7 +5,7 @@
 #
 # Covers every mode (copy, tree, block, json, post), dry-run, re-install, a changed kit
 # source, user edits after install, a crash mid-install, a lost "done" record, symlinked
-# dotfiles, paths with spaces, bad layer lines, the drop-if option on a json line, and
+# dotfiles, paths with spaces, bad layer lines, the drop-if and older-key options on a json line, and
 # uninstall with no manifest.
 set -u
 # shellcheck source=tests/lib.sh
@@ -82,6 +82,7 @@ check "second install exits 0 and changes nothing" '[ $rc -eq 0 ] && [ "$S" = "$
 out=$(uninst --dry-run)
 S=$(snapshot "$H")
 check "uninstall --dry-run changes nothing" '[ "$S" = "$S1" ]' "$out"
+check "uninstall --dry-run on a plain install keeps nothing (lists no file install wrote)" '! printf "%s" "$out" | grep -q "would keep"' "$out"
 out=$(uninst); rc=$?
 S=$(snapshot "$H")
 check "uninstall restores the empty home exactly (state dir gone)" '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
@@ -98,6 +99,8 @@ printf '{}\n' > "$H/.claude/palmface/state/statusline/cache.json"
 out=$(uninst --dry-run)
 check "uninstall --dry-run lists the files it would keep, and not the caches" \
   'printf "%s" "$out" | grep -qF "would keep     ~/.claude/palmface/state/cost-tracker/sessions.tsv" && printf "%s" "$out" | grep -qF "would keep     ~/.config/palmface/mine/notes with space.txt" && ! printf "%s" "$out" | grep -q "cache.json"' "$out"
+check "uninstall --dry-run lists only the 2 user-made files, no file install wrote" \
+  '[ "$(printf "%s\n" "$out" | grep -c "would keep")" -eq 2 ] && ! printf "%s" "$out" | grep -F "would keep" | grep -qF "~/.config/palmface/zsh/vibes.zsh" && ! printf "%s" "$out" | grep -F "would keep" | grep -qF "~/.claude/palmface/CLAUDE.md"' "$out"
 out=$(uninst); rc=$?
 K=$(find "$H/.palmface-backup" -maxdepth 2 -type d -path '*/uninstall-*/kept' | head -n1)
 check "uninstall moves them to ~/.palmface-backup/uninstall-<ts>/kept/ instead of deleting them" \
@@ -106,6 +109,15 @@ check "the caches and the kit folders are gone, and the backup stays (something 
   '[ ! -e "$H/.claude/palmface" ] && [ ! -e "$H/.config/palmface" ] && [ ! -e "$K/.claude/palmface/state/statusline" ] && ls "$H/.palmface-backup"/manifest.uninstalled-*.tsv > /dev/null 2>&1' "$(find "$H/.palmface-backup" 2>&1 | head -40)"
 S=$(snapshot "$H")
 check "everything else comes back exactly" '[ "$(printf "%s\n" "$S" | grep -v " \./\.palmface-backup")" = "$S0" ]' "$(snap_diff "$S0" "$(printf "%s\n" "$S" | grep -v " \./\.palmface-backup")")"
+rm_home "$H"
+
+echo "1b1. a kit file edited after install is listed once, as edited, not as made after install"
+H=$(new_home) || exit 2
+inst --all > /dev/null
+printf 'my edit\n' >> "$H/.config/palmface/zsh/vibes.zsh"
+out=$(uninst --dry-run)
+check "uninstall --dry-run lists the edited kit file once, as edited" \
+  '[ "$(printf "%s\n" "$out" | grep -F "would keep" | grep -c "~/.config/palmface/zsh/vibes.zsh")" -eq 1 ] && printf "%s" "$out" | grep -qF "would keep     ~/.config/palmface/zsh/vibes.zsh (edited after install)" && ! printf "%s" "$out" | grep -qF "vibes.zsh (made after install)"' "$out"
 rm_home "$H"
 
 echo "1b2. a symlinked ~/.config: the post script is skipped, nothing lands in the dotfiles repo"
@@ -401,9 +413,120 @@ bad_opt "a drop-if with an empty value"      "$(printf 'json\tdrop.json\t.x.json
 bad_opt "a drop-if with a bad variable name" "$(printf 'json\tdrop.json\t.x.json\tdrop-if:FIX-DROP=off:dropA')" "drop-if: 'FIX-DROP' is not a variable name"
 bad_opt "a drop-if with an empty key"        "$(printf 'json\tdrop.json\t.x.json\tdrop-if:FIXTURE_DROP=off:dropA,')" "drop-if: want one or more keys"
 bad_opt "a drop-if naming keys the json lacks" "$(printf 'json\tdrop.json\t.x.json\tdrop-if:FIXTURE_DROP=off:nope,dropA,gone')" "drop-if names keys extras/drop.json does not have: nope,gone"
-bad_opt "two options on one line"            "$(printf 'json\tdrop.json\t.x.json\tdrop-if:FIXTURE_DROP=off:dropA\tmore')" "want mode<TAB>src<TAB>dest, and at most one option"
+bad_opt "a TAB in the options column"         "$(printf 'json\tdrop.json\t.x.json\tdrop-if:FIXTURE_DROP=off:dropA\tmore')" "want mode<TAB>src<TAB>dest, then the options in one column, separated by spaces"
 printf '# empty\n' > "$FIX/extras/layer.tsv"
 rm_home "$H"
+
+echo "13b. older-key: a json line that leaves NEW out when the user's own file has OLD and lacks NEW"
+printf '{"keep":1,"old":true,"new":{"enabled":true}}\n' > "$FIX/extras/ok.json"
+OK_JSON_SAME='{"keep":1,"old":true,"new":{"enabled":true}}'
+ok_line() { printf '# fixture: older-key\n%s\n' "$(printf 'json\tok.json\t.config/ok.json\t%s' "$1")" > "$FIX/extras/layer.tsv"; }
+O() { printf '%s' "$H/.config/ok.json"; }
+# the fragments the manifest's kit lines store for the dest from the extras layer, one path per line
+ok_frags() { awk -F'\t' '$1 == "kit" && $2 == ".config/ok.json" && $3 ~ /\/kit\/extras\// { print $3 }' "$(MAN)"; }
+ok_lack() { local f n=0; for f in $(ok_frags); do n=$((n + 1)); jq -e --arg k "$1" 'has($k) | not' "$H/.palmface-backup/$f" > /dev/null || return 1; done; [ "$n" -ge 1 ]; }
+ok_shas() { awk -F'\t' '$1 == "kit" && $2 == ".config/ok.json" && $3 ~ /\/kit\/extras\// { print $4 }' "$(MAN)" | sort -u | wc -l | tr -d ' '; }
+# (the recorded shas too: two installs in one second share a fragment path, so cmp alone could compare a file with itself)
+ok_same() { [ "$(ok_shas)" = 1 ] || return 1; local f first="" n=0; for f in $(ok_frags); do n=$((n + 1)); if [ -z "$first" ]; then first=$f; else cmp -s "$H/.palmface-backup/$first" "$H/.palmface-backup/$f" || return 1; fi; done; [ "$n" -ge 1 ]; }
+rest_of() { grep -Ev ' \./\.palmface-backup(/|$)| \./\.config/ok\.json$'; }
+ok_user() { H=$(new_home) || exit 2; mkdir -p "$H/.config"; printf '%s\n' "$1" > "$(O)"; S0=$(snapshot "$H"); } # a home whose ok.json is $1
+
+ok_line "older-key:old:new"
+ok_user '{"old":false}'
+out=$(inst --extras); rc=$?
+check "older-key: a file with OLD and no NEW gets no NEW, keeps its OLD, gains the rest" \
+  '[ $rc -eq 0 ] && jq -e ". == {\"old\": false, \"keep\": 1}" "$(O)" >/dev/null' "$out$(cat "$(O)" 2>&1)"
+check "older-key: the fragment kept for uninstall lacks NEW" 'ok_lack new' "$(ok_frags)"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "older-key: uninstall after a trim is exact" '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+ok_user '{"other":1}'
+out=$(inst --extras); rc=$?
+check "older-key: a file with neither key gets both keys" \
+  '[ $rc -eq 0 ] && jq -e ".old == true and .new == {\"enabled\": true} and .other == 1 and .keep == 1" "$(O)" >/dev/null' "$out$(cat "$(O)" 2>&1)"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "older-key: uninstall after a file with neither key is exact" '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+out=$(inst --extras); rc=$?
+check "older-key: no file at all gets both keys" \
+  '[ $rc -eq 0 ] && jq -e ". == {\"keep\": 1, \"old\": true, \"new\": {\"enabled\": true}}" "$(O)" >/dev/null' "$out$(cat "$(O)" 2>&1)"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "older-key: uninstall after no file at all is exact" '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+
+# the two options together, in the one canonical order
+ok_line "drop-if:FIXTURE_DROP=off:keep older-key:old:new"
+ok_user '{"old":false}'
+out=$(FIXTURE_DROP=off inst --extras); rc=$?
+check "drop-if then older-key applies both: the merged file has neither keep nor new" \
+  '[ $rc -eq 0 ] && jq -e ". == {\"old\": false}" "$(O)" >/dev/null' "$out$(cat "$(O)" 2>&1)"
+check "drop-if then older-key applies both: the stored fragment lacks keep and new" \
+  'ok_lack keep && ok_lack new && jq -e ". == {\"old\": true}" "$H/.palmface-backup/$(ok_frags | head -1)" >/dev/null' "$(ok_frags)"
+check "drop-if then older-key: the kit's own json is untouched" '[ "$(jq -c . "$FIX/extras/ok.json")" = "$OK_JSON_SAME" ]' "$(cat "$FIX/extras/ok.json")"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "drop-if then older-key: uninstall exact" '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+ok_line "drop-if:FIXTURE_DROP=off:new older-key:old:new"
+H=$(new_home) || exit 2
+out=$(FIXTURE_DROP=off inst --extras); rc=$?
+check "drop-if dropping the same key older-key names: older-key checks the original kit file, so install does not die" \
+  '[ $rc -eq 0 ] && jq -e ". == {\"keep\": 1, \"old\": true}" "$(O)" >/dev/null' "$out$(cat "$(O)" 2>&1)"
+rm_home "$H"
+
+# the grammar (stress-test B3): one canonical order, each option at most once
+ok_line "older-key:old:new"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+bad_opt "older-key before drop-if"           "$(printf 'json\tok.json\t.x.json\tolder-key:old:new drop-if:FIXTURE_DROP=off:keep')" "drop-if must come before older-key"
+bad_opt "drop-if given twice"                "$(printf 'json\tok.json\t.x.json\tdrop-if:FIXTURE_DROP=off:keep drop-if:FIXTURE_DROP=off:new')" "drop-if given twice"
+bad_opt "older-key given twice"              "$(printf 'json\tok.json\t.x.json\tolder-key:old:new older-key:old:new')" "older-key given twice"
+bad_opt "an older-key on a copy line"        "$(printf 'copy\tok.json\t.x\tolder-key:old:new')" "older-key works on json lines only"
+bad_opt "an older-key with one name"         "$(printf 'json\tok.json\t.x.json\tolder-key:onlyone')" "want older-key:OLD:NEW"
+bad_opt "an older-key naming a key the json lacks" "$(printf 'json\tok.json\t.x.json\tolder-key:old:nope')" "older-key names a key extras/ok.json does not have: nope"
+bad_opt "an unknown option, and its message names both options in order" "$(printf 'json\tok.json\t.x.json\tbogus:x')" "unknown option 'bogus:x' (the options are drop-if:VAR=VAL:key,key, then older-key:OLD:NEW)"
+printf '# empty\n' > "$FIX/extras/layer.tsv"
+rm_home "$H"
+
+# B4 (stress-test): the rule reads the pre-install original, never the live file.
+# B4: the file has OLD only; install; the user adds NEW; re-install; uninstall.
+ok_line "older-key:old:new"
+ok_user '{"old":false}'
+inst --extras > /dev/null
+jq '.new={"enabled":true}' "$(O)" > "$H/o.tmp" && mv "$H/o.tmp" "$(O)"
+inst --extras > /dev/null
+check "B4 every extras-layer fragment stored for the dest lacks NEW" 'ok_lack new' "$(ok_frags)"
+check "B4 the stored fragments are byte-identical (cmp)" 'ok_same' "$(ok_frags)"
+out=$(uninst); rc=$?
+check "B4 uninstall exits 0" '[ $rc -eq 0 ]' "$out"
+check "B4 the dest is the original plus the user's NEW, nothing else" \
+  'jq -e ". == {\"old\": false, \"new\": {\"enabled\": true}}" "$(O)" >/dev/null' "$(cat "$(O)" 2>&1)"
+check "B4 every other path in the home equals the pre-install snapshot (ignoring .palmface-backup and the dest)" \
+  '[ "$(snapshot "$H" | rest_of)" = "$(printf "%s\n" "$S0" | rest_of)" ]' "$(snap_diff "$(printf "%s\n" "$S0" | rest_of)" "$(snapshot "$H" | rest_of)")"
+rm_home "$H"
+
+# B4, the re-install writes: the user also removes one key Palmface merged (keep), so the re-install
+# must write and store a fragment computed by the rule (it fails if older-key reads the live file).
+ok_user '{"old":false}'
+inst --extras > /dev/null
+jq '.new={"enabled":true} | del(.keep)' "$(O)" > "$H/o.tmp" && mv "$H/o.tmp" "$(O)"
+inst --extras > /dev/null
+check "B4, the re-install writes: the removed key came back (so the re-install did write)" 'jq -e ".keep == 1" "$(O)" >/dev/null' "$(cat "$(O)" 2>&1)"
+check "B4, the re-install writes: every extras-layer fragment stored for the dest lacks NEW" 'ok_lack new' "$(ok_frags)"
+check "B4, the re-install writes: the stored fragments are byte-identical (cmp)" 'ok_same' "$(ok_frags)"
+out=$(uninst); rc=$?
+check "B4, the re-install writes: uninstall exits 0" '[ $rc -eq 0 ]' "$out"
+check "B4, the re-install writes: the dest is the original plus the user's NEW, nothing else" \
+  'jq -e ". == {\"old\": false, \"new\": {\"enabled\": true}}" "$(O)" >/dev/null' "$(cat "$(O)" 2>&1)"
+check "B4, the re-install writes: every other path in the home equals the pre-install snapshot (ignoring .palmface-backup and the dest)" \
+  '[ "$(snapshot "$H" | rest_of)" = "$(printf "%s\n" "$S0" | rest_of)" ]' "$(snap_diff "$(printf "%s\n" "$S0" | rest_of)" "$(snapshot "$H" | rest_of)")"
+rm_home "$H"
+printf '# empty\n' > "$FIX/extras/layer.tsv"
 
 echo "8. the guard"
 ( guard_home "$REAL_HOME" ) 2> /dev/null; rc=$?
@@ -414,5 +537,19 @@ check "refuses a dir inside the real home" '[ $rc -ne 0 ]'
 check "refuses a dir outside \$TMPDIR" '[ $rc -ne 0 ]'
 ( guard_home "$TMP_ROOT/not-a-palmface-home" ) 2> /dev/null; rc=$?
 check "refuses a \$TMPDIR dir it did not create" '[ $rc -ne 0 ]'
+
+echo "14. note lines in the manifest: every reader ignores them, uninstall stays exact"
+printf '# fixture: copy\ncopy\tx.txt\t.config/x.txt\n' > "$FIX/extras/layer.tsv"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+out=$(inst --extras); rc=$?
+printf 'note\tformat\t2\nnote\tpath-block\t1\nnote\tfuture-key\tx\n' >> "$(MAN)"
+check_manifest "$H"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "note lines (known and unknown) in the manifest: uninstall exits 0 and the home equals the pre-install snapshot" \
+  '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "rc=$rc $out
+$(snap_diff "$S0" "$S")"
+rm_home "$H"
 
 summary "framework"

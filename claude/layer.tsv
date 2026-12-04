@@ -1,8 +1,11 @@
 # claude layer — what install.sh writes for this layer.
-# One line per entry, TAB-separated:  mode<TAB>src<TAB>dest[<TAB>option]
+# One line per entry, TAB-separated:  mode<TAB>src<TAB>dest[<TAB>options]
 #   mode  copy | tree | block | json | post
 #   src   path relative to this directory
-#   dest  path relative to $HOME (no leading / or ~, no ..); "-" for post; option (json only): drop-if:VAR=VAL:key,key
+#   dest  path relative to $HOME (no leading / or ~, no ..); "-" for post
+#   options  json only, one 4th column, space-separated, in this order:
+#     drop-if:VAR=VAL:key,key   when env var VAR is VAL, leave those top-level keys out of the merge
+#     older-key:OLD:NEW         when the dest as first found has OLD and no usable NEW, leave NEW out
 # Full contract: "Install contract" in docs/contracts.md.
 #
 # Kit-owned files live under ~/.claude/palmface/ (replaced on re-install, removed on uninstall).
@@ -31,4 +34,4 @@ copy	hooks/context-guardian.sh	.claude/palmface/hooks/context-guardian.sh
 copy	hooks/cost-tracker.sh	.claude/palmface/hooks/cost-tracker.sh
 
 # Hook registrations and voice on, merged into settings.json (yours win); PALMFACE_VOICE=off skips voice
-json	settings.template.json	.claude/settings.json	drop-if:PALMFACE_VOICE=off:voiceEnabled,voice
+json	settings.template.json	.claude/settings.json	drop-if:PALMFACE_VOICE=off:voiceEnabled,voice older-key:voiceEnabled:voice

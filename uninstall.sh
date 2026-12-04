@@ -28,6 +28,9 @@ KEPT=0
 NONEXACT=0
 PROBLEMS=0
 WORK=""
+N_NEW=0    # the manifest has "note format" (written by v0.2 install)
+N_SHELL=0  # note shell-switched
+N_PATH=0   # note path-block
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf 'palmface: warning: %s\n' "$*" >&2; }
@@ -242,6 +245,8 @@ keep_untracked() { # kit root rel: move the files install never wrote there (led
     rel=${f#"$HOME"/}
     is_cache "$rel" && continue
     if [ "$DRY_RUN" -eq 1 ]; then
+      # a dry run has not removed install's own files yet; the real run keeps only the rest
+      if grep -qxF -- "$rel" "$WORK/written"; then continue; fi
       say "would keep     ~/$rel (made after install) -> ~/.palmface-backup/uninstall-<ts>/kept/"
       n=$((n + 1))
       continue
@@ -277,9 +282,15 @@ undo_dir() { # dir rel recorded by install
   fi
 }
 
-closing_notes() { # what uninstall leaves to you: the login shell, and claude's PATH line
-  say "note: uninstall does not change your shell back; chsh -s /bin/bash if you want"
-  say "note: if claude is not found afterwards: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile"
+note_set() { awk -F'\t' -v k="$1" '$1 == "note" && $2 == k { f = 1 } END { exit !f }' "$MANIFEST"; }
+
+notes_chsh() { say "note: uninstall does not change your shell back; chsh -s /bin/bash if you want"; }
+notes_path() { say "note: if claude is not found afterwards: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zprofile"; }
+
+closing_notes() { # what uninstall leaves to you, when it applies: the login shell, and claude's PATH line
+  if [ "$N_NEW" -eq 0 ]; then notes_chsh; notes_path; return 0; fi # a v0.1.x manifest: both, as before
+  if [ "$N_SHELL" -eq 1 ]; then notes_chsh; fi
+  if [ "$N_PATH" -eq 1 ]; then notes_path; fi
 }
 
 main() {
@@ -296,6 +307,10 @@ main() {
   STATE_DIR="$HOME/.palmface-backup"
   MANIFEST="$STATE_DIR/manifest.tsv"
   if [ ! -f "$MANIFEST" ]; then say "nothing to uninstall: no ~/.palmface-backup/manifest.tsv"; exit 0; fi
+  # read the notes now: closing_notes runs after the manifest is gone or renamed
+  if note_set format; then N_NEW=1; fi
+  if note_set shell-switched; then N_SHELL=1; fi
+  if note_set path-block; then N_PATH=1; fi
   UTS=$(date +%Y%m%d-%H%M%S)
   KEPT_DIR="$STATE_DIR/uninstall-$UTS/kept"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/palmface.XXXXXX")
@@ -304,6 +319,7 @@ main() {
 
   # Files: newest first. Each dest has one touch line (its pre-install state).
   awk -F'\t' '$1 == "touch" && !seen[$2]++' "$MANIFEST" | tail -r > "$WORK/touches"
+  awk -F'\t' '$1 == "touch" { print $2 }' "$MANIFEST" > "$WORK/written"
   while IFS="$TAB" read -r _ rel mode pre backup bsha _ <&3; do
     if ! valid_rel "$rel" || { [ "$backup" != - ] && ! valid_rel "$backup"; }; then bad_entry "$rel"; continue; fi
     undo_one "$rel" "$mode" "$pre" "$backup" "$bsha"

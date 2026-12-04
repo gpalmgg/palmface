@@ -111,7 +111,7 @@ hello() {
 _palmface_camp_line() {
   emulate -L zsh
   [[ ${PALMFACE_LAUNCHER:-on} == off ]] && return 0 # you switched the launcher off, wherever
-  (( $+functions[camp] || $+commands[camp] )) || return 0
+  (( $+aliases[camp] || $+functions[camp] || $+commands[camp] )) || return 0
   [[ -n ${_palmface_camp_late-} ]] && printf '\r\e[2K' # the first prompt's "%" filler is on this row
   _palmface_center $'\e[90mcamp: your projects\e[0m'
 }
