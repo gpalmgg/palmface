@@ -21,6 +21,8 @@ below). It stays on until they turn it off. If you are unsure whether it is on, 
 - **Headless runs** (`claude -p`, scripted or chained sessions) can set `PALMFACE_AUTOPILOT=on`
   instead. Claude Code versions that mark unattended runs (`CLAUDE_CODE_SESSION_ATTENDED=0`)
   quiet the same hooks automatically.
+- **A `/palmface-chain` session** (its env has `CHAIN_PHASE`) follows its own prompt and, in a
+  prove round, `/palmface-prove`'s "Chain mode"; where they differ from this file, they win.
 
 Palmface ships autopilot as guidance only. No hook enforces the rules below, so every one of
 them is on you. They are defaults: where the user's own instructions draw the lines

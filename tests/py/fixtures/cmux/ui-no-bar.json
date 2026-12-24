@@ -1,0 +1,11 @@
+{
+  "actions": {
+    "synthetic-hello": {
+      "type": "command",
+      "command": "echo hi"
+    }
+  },
+  "ui": {
+    "density": "synthetic-compact"
+  }
+}

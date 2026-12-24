@@ -106,3 +106,86 @@ check_manifest() { # every dest in the manifest exists with its last recorded sh
   dups=$(awk -F'\t' '$1 == "touch" { c[$2]++ } END { for (d in c) if (c[d] > 1) print d }' "$m")
   check "each dest was backed up at most once" '[ -z "$dups" ]' "$dups"
 }
+
+# ---- stubs, sealed environment, sandbox deny (see tests/fixtures/stubs/README.md) ----
+SKIPPED=0
+SB_STATE=""   # "", "ok", or the reason sandbox-exec cannot be used (set by sealed_ready)
+
+lib_skip() { SKIPPED=$((SKIPPED + 1)); printf '  skip  %s\n' "$1"; } # counted, never a pass
+
+make_stubs() { # dir: copy the cmux, launchctl and claude stubs (and the cmux surface file) into it
+  local d=$1 s="$KIT/tests/fixtures/stubs"
+  mkdir -p "$d" || die "make_stubs: cannot create $d"
+  d=$(cd "$d" && pwd -P)
+  if ! { cp "$s/cmux.stub.py" "$d/cmux" && cp "$s/launchctl.stub.sh" "$d/launchctl" && cp "$s/claude.stub.sh" "$d/claude" \
+    && cp "$KIT/tests/fixtures/cmux-0.65.x-surface.tsv" "$d/cmux-surface.tsv"; }; then die "make_stubs: copy failed"; fi
+  chmod 755 "$d/cmux" "$d/launchctl" "$d/claude"
+  STUB_DIR=$d
+  [ -n "${STUB_LOG:-}" ] || STUB_LOG="$d/stub.log"
+}
+
+clean_env() { # [VAR=val ...] cmd...: env -i with an allow-list; leading VAR=val args are the only extras
+  local kv=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      [A-Za-z_]*=*) kv[${#kv[@]}]=$1; shift ;;
+      *) break ;;
+    esac
+  done
+  local path="${STUB_DIR:+$STUB_DIR:}/usr/bin:/bin:/usr/sbin:/sbin"
+  ${_CLEAN_WRAP[@]+"${_CLEAN_WRAP[@]}"} /usr/bin/env -i \
+    HOME="${HOME:-}" PATH="$path" TMPDIR="${TMPDIR:-/tmp}" LANG="${LANG:-en_US.UTF-8}" TERM="${TERM:-dumb}" \
+    ${STUB_LOG:+STUB_LOG="$STUB_LOG"} ${kv[@]+"${kv[@]}"} "$@"
+}
+
+_stubs_for() { # make a stub dir under $TMPDIR when STUB_DIR is unset
+  if [ -z "${STUB_DIR:-}" ]; then
+    STUB_DIR=$(mktemp -d "$TMP_ROOT/palmface-stubs.XXXXXX") || die "mktemp failed"
+    make_stubs "$STUB_DIR"
+  fi
+}
+
+with_stubs() { # home cmd...: run in a subshell, cwd = home, clean_env HOME=home, stubs first on PATH
+  local home=$1
+  shift
+  guard_home "$home"
+  _stubs_for
+  ( cd "$home" && clean_env HOME="$home" "$@" )
+}
+
+sealed_ready() { # probe sandbox-exec once; print ONE counted skip line when it cannot run. Returns 0 when usable.
+  if [ -z "$SB_STATE" ]; then
+    local sb="$KIT/tests/fixtures/stubs/deny-real.sb" probe
+    if [ ! -x /usr/bin/sandbox-exec ]; then
+      SB_STATE="sandbox-exec not found"
+    elif ! /usr/bin/sandbox-exec -p '(version 1)(allow default)' /usr/bin/true > /dev/null 2>&1; then
+      SB_STATE="sandbox-exec cannot run here (nested sandbox?)"
+    else
+      probe=$(mktemp "$TMP_ROOT/palmface-probe.XXXXXX") || die "mktemp failed"
+      printf '(version 1)(allow default)(deny process-exec (literal "/usr/bin/true"))\n' > "$probe"
+      if /usr/bin/sandbox-exec -f "$probe" /usr/bin/true > /dev/null 2>&1; then
+        SB_STATE="sandbox-exec does not enforce process-exec denial here"
+      elif ! /usr/bin/sandbox-exec -f "$sb" -D "HOME_REAL=$REAL_HOME" -D "STUB_DIR=$TMP_ROOT" /usr/bin/true > /dev/null 2>&1; then
+        SB_STATE="deny-real.sb does not load"
+      else
+        SB_STATE=ok
+      fi
+      rm -f "$probe"
+    fi
+    [ "$SB_STATE" = ok ] || lib_skip "sealed_cmux: $SB_STATE; running with stubs and a clean env only (no process-exec deny)"
+  fi
+  [ "$SB_STATE" = ok ]
+}
+
+sealed_cmux() { # home cmd...: like with_stubs, under sandbox-exec -f deny-real.sb (denies the real cmux, launchctl, osascript, claude)
+  local home=$1
+  shift
+  guard_home "$home"
+  _stubs_for
+  if ! sealed_ready; then with_stubs "$home" "$@"; return; fi
+  (
+    cd "$home" || exit 1
+    _CLEAN_WRAP=(/usr/bin/sandbox-exec -f "$KIT/tests/fixtures/stubs/deny-real.sb" -D "HOME_REAL=$REAL_HOME" -D "STUB_DIR=$STUB_DIR")
+    clean_env HOME="$home" "$@"
+  )
+}

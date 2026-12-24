@@ -1,0 +1,23 @@
+# tested with cmux 0.65.2: the subcommand spellings the kit's code may call; the cmux stub accepts only these (leading words match), one spelling per row
+list --json	list workspaces as JSON
+identify	print the caller's workspace and surface as JSON
+rename	rename a workspace
+set-color	set a workspace colour
+set-status	set a status entry
+set-progress	set a progress value
+notify	raise a notification
+send	send text to a surface
+new-workspace	open a workspace
+close	close a workspace
+workspace-action	run a workspace action
+workspace-group	manage a workspace group
+reload-config	reload the cmux config
+--version	print the version
+workspace list --json	list workspaces as JSON (the spelling cmuxcli.py uses)
+read-screen	read a workspace's screen text
+settings path	print where cmux.json lives (never settings open)
+clear-status	clear a status entry
+clear-progress	clear a progress value
+send-key	send a key to a surface
+close-workspace	close a workspace by its UUID
+rename-workspace	rename a workspace (cmuxcli.py's fallback spelling)

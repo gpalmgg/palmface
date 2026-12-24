@@ -1,0 +1,23 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          { "type": "command", "command": "/bin/bash \"$HOME/.claude/palmface/hooks/session-namer/hook.sh\"", "async": true }
+        ]
+      },
+      {
+        "hooks": [
+          { "type": "command", "command": "/bin/bash \"$HOME/.claude/palmface/hooks/session-namer/applier.sh\"", "timeout": 5 }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "/bin/bash \"$HOME/.claude/palmface/hooks/session-namer/applier.sh\"", "timeout": 5 }
+        ]
+      }
+    ]
+  }
+}

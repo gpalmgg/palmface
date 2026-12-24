@@ -3,6 +3,10 @@ scripts/denylist.txt
 scripts/leak-allow.local.txt
 .handoff/
 
+# Python bytecode (tests run with -B and PYTHONDONTWRITEBYTECODE=1; this is the backstop)
+__pycache__/
+*.pyc
+
 # macOS
 .DS_Store
 

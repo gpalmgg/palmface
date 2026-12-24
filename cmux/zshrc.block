@@ -1,0 +1,3 @@
+# cmux: inside cmux only, its claude shim goes first on PATH (agent rings and the Feed need it); Palmface's cmux tools go on PATH once
+if [[ -n ${CMUX_CLAUDE_WRAPPER_SHIM_ROOT:-} && -f ${CMUX_CLAUDE_WRAPPER_SHIM_ROOT}/claude && -x ${CMUX_CLAUDE_WRAPPER_SHIM_ROOT}/claude ]]; then path=("$CMUX_CLAUDE_WRAPPER_SHIM_ROOT" "${(@)path:#"$CMUX_CLAUDE_WRAPPER_SHIM_ROOT"}"); fi
+if (( ! ${path[(Ie)$HOME/.config/palmface/cmux/bin]} )); then path+=("$HOME/.config/palmface/cmux/bin"); fi

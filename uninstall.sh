@@ -14,12 +14,14 @@
 # only caches the kit rebuilds are deleted.
 # Also installed as ~/.palmface-backup/uninstall.sh, so it works after the clone is deleted.
 set -euo pipefail
+CALLER_PATH=${PATH:-} # PALMFACE_PYTHON as a bare name is looked up here, as your shell would run it
 export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 KIT_ROOTS=".config/palmface .claude/palmface" # wholly kit-owned: removed recursively
 # Inside them, what the kit rebuilds or needs no more once uninstalled: deleted, not kept.
 CACHES=".config/palmface/tmux/plugins .claude/palmface/state/statusline .claude/palmface/state/context-guardian
-  .claude/palmface/state/context-size .claude/palmface/state/closing-drip .claude/palmface/state/autopilot"
+  .claude/palmface/state/context-size .claude/palmface/state/closing-drip .claude/palmface/state/autopilot
+  .claude/palmface/state/heavy-lock .claude/palmface/state/session-names"
 TAB=$(printf '\t')
 DRY_RUN=0
 KEEP=0
@@ -31,6 +33,9 @@ WORK=""
 N_NEW=0    # the manifest has "note format" (written by v0.2 install)
 N_SHELL=0  # note shell-switched
 N_PATH=0   # note path-block
+UNDO_FAILED=0
+UNDO_FAILS=0   # how many undo scripts failed (the closing line counts them)
+NO_PYTHON=0    # set by unsplice when there is no usable Python
 
 say()  { printf '%s\n' "$*"; }
 warn() { printf 'palmface: warning: %s\n' "$*" >&2; }
@@ -176,8 +181,55 @@ unmerge() { # rel, pre, backup: take Palmface's json fragments back out; 1 if no
   fi
 }
 
+jsonc_python() { # the interpreter for the jsonc helper, or fail: never the CLT-installer stub
+  local py=${PALMFACE_PYTHON:-} token=palmface-python-ok
+  if [ -z "$py" ]; then
+    py=/usr/bin/python3
+  else # a bare name is found on the PATH uninstall was started with, as your shell would run it
+    py=$(PATH=$CALLER_PATH type -P -- "$py" 2> /dev/null) || return 1
+  fi
+  if [ "$py" = /usr/bin/python3 ]; then xcode-select -p > /dev/null 2>&1 || return 1; fi # never run the stub
+  [ -x "$py" ] || return 1
+  # The probe must print our token: a program that only exits 0 (true, echo) is not Python, and
+  # its empty or wrong output must never be written over the user's file.
+  [ "$("$py" -I -B -c 'import json, sys; sys.stdout.write(sys.argv[1] if sys.version_info >= (3, 6) else "old")' "$token" < /dev/null 2> /dev/null)" = "$token" ] || return 1
+  printf '%s\n' "$py"
+}
+
+# Same job as unmerge, for a jsonc dest: the helper (kept in the state dir, so it outlives the
+# clone) takes each stored fragment out of the text; comments and everything else stay.
+unsplice() { # rel, pre, backup: take Palmface's jsonc fragments back out; 1 if not possible
+  local rel=$1 pre=$2 backup=$3 dest="$HOME/$1" py helper frags f orig=""
+  helper="$STATE_DIR/jsonc.py"
+  [ -f "$helper" ] || return 1
+  py=$(jsonc_python) || { NO_PYTHON=1; return 1; }
+  frags=$(D="$rel" awk -F'\t' '$1 == "kit" && $2 == ENVIRON["D"] { print $3 }' "$MANIFEST")
+  [ -n "$frags" ] || return 1
+  if [ "$pre" = file ]; then orig="$STATE_DIR/$backup"; fi
+  cp "$dest" "$WORK/cur.jsonc" || return 1
+  while IFS= read -r f; do
+    valid_rel "$f" || return 1
+    [ -f "$STATE_DIR/$f" ] || return 1
+    if [ -n "$orig" ]; then
+      "$py" -I -B "$helper" unsplice "$WORK/cur.jsonc" "$STATE_DIR/$f" "$orig" > "$WORK/next.jsonc" 2> /dev/null || return 1
+    else
+      "$py" -I -B "$helper" unsplice "$WORK/cur.jsonc" "$STATE_DIR/$f" > "$WORK/next.jsonc" 2> /dev/null || return 1
+    fi
+    mv "$WORK/next.jsonc" "$WORK/cur.jsonc" || return 1
+  done <<< "$frags"
+  if [ "$DRY_RUN" -eq 1 ]; then say "would clean    ~/$rel: remove what Palmface added, keep your changes"; return 0; fi
+  stash "$rel"
+  if [ "$pre" = absent ] && [ "$("$py" -I -B "$helper" strip "$WORK/cur.jsonc" 2> /dev/null)" = "{}" ]; then
+    rm -f "$dest"
+    say "removed   ~/$rel (only Palmface's settings were left in it)"
+  else
+    write_over "$WORK/cur.jsonc" "$rel" || return 1
+    say "cleaned   ~/$rel: removed what Palmface added, kept your changes"
+  fi
+}
+
 undo_one() { # rel, mode, pre, backup, backup sha
-  local rel=$1 mode=$2 pre=$3 backup=$4 bsha=$5 dest cur last edited=0
+  local rel=$1 mode=$2 pre=$3 backup=$4 bsha=$5 dest cur last edited=0 why
   dest="$HOME/$rel"
   if [ -L "$dest" ]; then
     warn "~/$rel is a symlink now; left alone"
@@ -220,13 +272,16 @@ undo_one() { # rel, mode, pre, backup, backup sha
     block)
       strip_blocks "$rel" "$pre"
       ;;
-    json)
+    json | jsonc)
       NONEXACT=$((NONEXACT + 1))
-      if ! unmerge "$rel" "$pre" "$backup"; then
+      NO_PYTHON=0
+      if { [ "$mode" = json ] && ! unmerge "$rel" "$pre" "$backup"; } || { [ "$mode" = jsonc ] && ! unsplice "$rel" "$pre" "$backup"; }; then
+        why=""
+        if [ "$NO_PYTHON" -eq 1 ]; then why=" (no usable Python to clean it)"; fi
         if [ "$pre" = file ]; then
-          warn "~/$rel changed after install and could not be cleaned, so it was left as is; its pre-install copy is ~/.palmface-backup/$backup"
+          warn "~/$rel changed after install and could not be cleaned, so it was left as is$why; its pre-install copy is ~/.palmface-backup/$backup"
         else
-          warn "~/$rel changed after install and could not be cleaned, so it was left as is; it did not exist before Palmface"
+          warn "~/$rel changed after install and could not be cleaned, so it was left as is$why; it did not exist before Palmface"
         fi
       fi
       ;;
@@ -282,6 +337,36 @@ undo_dir() { # dir rel recorded by install
   fi
 }
 
+# Undo hooks: install recorded "hook undo <copy> <label>" for each script a post script
+# registered, the copy under ~/.palmface-backup/undo/<layer>/. They run first, newest first, while
+# every file they might use is still there: /bin/bash <copy> --undo, PALMFACE_UNDO=1, stdin closed.
+run_undo_hooks() {
+  local path label
+  awk -F'\t' '$1 == "hook" && $2 == "undo" && !seen[$3]++ { print $3 "\t" ($4 == "" ? "-" : $4) }' "$MANIFEST" | tail -r > "$WORK/hooks"
+  while IFS="$TAB" read -r path label <&3; do
+    case "$path" in .palmface-backup/undo/*) ;; *) bad_entry "$path"; continue ;; esac
+    if ! valid_rel "$path"; then bad_entry "$path"; continue; fi
+    if [ ! -f "$HOME/$path" ]; then
+      warn "the undo script ~/$path is missing, so it did not run (what it undoes may still be active; its label: $label); the rest is uninstalled"
+      NONEXACT=$((NONEXACT + 1))
+      continue
+    fi
+    if [ -L "$STATE_DIR/undo" ] || [ -L "$(dirname "$HOME/$path")" ] || [ -L "$HOME/$path" ]; then
+      warn "~/$path is a symlink or sits under one, so it was not run (install never makes one; its label: $label)"
+      NONEXACT=$((NONEXACT + 1))
+      continue
+    fi
+    if [ "$DRY_RUN" -eq 1 ]; then say "would run      ~/$path --undo"; continue; fi
+    say "run       ~/$path --undo"
+    if ! PALMFACE_HOME="$HOME" PALMFACE_UNDO=1 /bin/bash "$HOME/$path" --undo < /dev/null; then
+      warn "~/$path --undo failed (its label: $label); the copy stays in ~/.palmface-backup/undo/; to finish, run: /bin/bash ~/$path --undo"
+      NONEXACT=$((NONEXACT + 1))
+      UNDO_FAILED=1
+      UNDO_FAILS=$((UNDO_FAILS + 1))
+    fi
+  done 3< "$WORK/hooks"
+}
+
 note_set() { awk -F'\t' -v k="$1" '$1 == "note" && $2 == k { f = 1 } END { exit !f }' "$MANIFEST"; }
 
 notes_chsh() { say "note: uninstall does not change your shell back; chsh -s /bin/bash if you want"; }
@@ -317,6 +402,8 @@ main() {
   trap cleanup EXIT
   if [ "$DRY_RUN" -eq 1 ]; then say "dry run: nothing will be changed"; fi
 
+  run_undo_hooks # before any file goes: what a post script changed outside the files
+
   # Files: newest first. Each dest has one touch line (its pre-install state).
   awk -F'\t' '$1 == "touch" && !seen[$2]++' "$MANIFEST" | tail -r > "$WORK/touches"
   awk -F'\t' '$1 == "touch" { print $2 }' "$MANIFEST" > "$WORK/written"
@@ -332,14 +419,21 @@ main() {
   done 3< "$WORK/dirs"
 
   if [ "$DRY_RUN" -eq 1 ]; then say "dry run: nothing was changed"; exit 0; fi
+  # the undo copies go last; one that failed stays, so it can be run again by hand
+  if [ "$UNDO_FAILED" -eq 0 ] && [ -d "$STATE_DIR/undo" ]; then rm -rf "$STATE_DIR/undo"; fi
+  FILES_NOUN="files"
+  if [ "$RESTORED" -eq 1 ]; then FILES_NOUN="file"; fi
   if [ "$PROBLEMS" -eq 0 ] && [ "$NONEXACT" -eq 0 ] && [ "$KEPT" -eq 0 ] && [ "$KEEP" -eq 0 ] && ! has_keepsakes; then
     rm -rf "$STATE_DIR"
-    say "uninstalled: $RESTORED files put back; your home is as it was before Palmface"
+    say "uninstalled: $RESTORED $FILES_NOUN put back; your home is as it was before Palmface"
   else
     mv "$MANIFEST" "$STATE_DIR/manifest.uninstalled-$UTS.tsv"
-    say "uninstalled: $RESTORED files put back. Backups and anything kept are in ~/.palmface-backup/"
+    say "uninstalled: $RESTORED $FILES_NOUN put back. Backups and anything kept are in ~/.palmface-backup/"
   fi
   closing_notes
+  if [ "$UNDO_FAILS" -gt 0 ]; then
+    printf 'palmface: not fully undone: %s step(s) failed (see the warning above); run the command it names to finish.\n' "$UNDO_FAILS" >&2
+  fi
   [ "$PROBLEMS" -eq 0 ] || exit 1
 }
 

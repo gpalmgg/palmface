@@ -1,0 +1,11 @@
+{
+  "sidebar": {
+    "width": 200
+  },
+  "actions": {
+    "synthetic-hello": {
+      "type": "command",
+      "command": "echo hi"
+    }
+  }
+}

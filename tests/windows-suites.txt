@@ -1,0 +1,9 @@
+# The suites the Windows CI runs (.github/workflows/windows.yml), one per line:
+#   <suite> [args]
+# Each line runs as `bash tests/<suite>.sh [args]`, one at a time, in this order.
+# Later sessions add lines. Blank lines and `#` comments are ignored.
+#
+# PF-SUITE name rule: the words of the line joined by `-`, with the leading dashes of
+# args dropped. Example: `fresh-home --claude` is reported as `fresh-home-claude`.
+leak-scan-selftest
+ci-hygiene

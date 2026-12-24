@@ -13,7 +13,9 @@ tree	palmface-autopilot	.claude/skills/palmface-autopilot
 tree	palmface-build	.claude/skills/palmface-build
 tree	palmface-canopy	.claude/skills/palmface-canopy
 tree	palmface-chain	.claude/skills/palmface-chain
+tree	palmface-code-review	.claude/skills/palmface-code-review
 tree	palmface-deep-plan	.claude/skills/palmface-deep-plan
+tree	palmface-deep-research	.claude/skills/palmface-deep-research
 tree	palmface-heartwood	.claude/skills/palmface-heartwood
 tree	palmface-honest-take	.claude/skills/palmface-honest-take
 tree	palmface-intake	.claude/skills/palmface-intake
@@ -21,13 +23,17 @@ tree	palmface-listen	.claude/skills/palmface-listen
 tree	palmface-look	.claude/skills/palmface-look
 tree	palmface-metaplan	.claude/skills/palmface-metaplan
 tree	palmface-premortem	.claude/skills/palmface-premortem
+tree	palmface-prompt-engineer	.claude/skills/palmface-prompt-engineer
 tree	palmface-prove	.claude/skills/palmface-prove
 tree	palmface-qc	.claude/skills/palmface-qc
+tree	palmface-research-methodology	.claude/skills/palmface-research-methodology
 tree	palmface-retro	.claude/skills/palmface-retro
 tree	palmface-save	.claude/skills/palmface-save
+tree	palmface-scaffold	.claude/skills/palmface-scaffold
 tree	palmface-seedbed	.claude/skills/palmface-seedbed
 tree	palmface-sessions	.claude/skills/palmface-sessions
 tree	palmface-start	.claude/skills/palmface-start
 tree	palmface-status	.claude/skills/palmface-status
 tree	palmface-stress-test	.claude/skills/palmface-stress-test
 tree	palmface-transcript	.claude/skills/palmface-transcript
+tree	palmface-ultimate-plan	.claude/skills/palmface-ultimate-plan

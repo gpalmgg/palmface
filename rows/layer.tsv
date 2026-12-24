@@ -1,0 +1,12 @@
+# rows layer (opt-in, --rows only; never part of --all): the chain rows keep up through one static LaunchAgent.
+# One line per entry, TAB-separated:  mode<TAB>src<TAB>dest   (contract: "Install contract" in docs/contracts.md)
+#
+# Writes outside the kit roots: ~/Library/LaunchAgents/com.palmface.agent-rows.plist (a static file,
+# no home path in it: launchd gives the agent HOME; its PATH adds brew's bin dirs so the agent finds tmux) and the automation.socketControlMode key in
+# ~/.config/cmux/cmux.json (spliced as text; a value you already set there wins and is never changed).
+# The post script loads the agent with launchctl bootstrap and registers itself as its own undo:
+# uninstall runs it with --undo first (launchctl bootout), then removes the plist and restores cmux.json.
+# It needs the cmux layer (palmface-rows lives in ~/.config/palmface/cmux/bin/): install.sh skips this whole layer, with a warning, unless --cmux (or --all) is given or cmux is already installed, and also when the automation key cannot be written to cmux.json (no usable Python, or a symlink in the way): a plist alone would load at login and never reach cmux.
+copy	com.palmface.agent-rows.plist	Library/LaunchAgents/com.palmface.agent-rows.plist
+jsonc	cmux.automation.jsonc	.config/cmux/cmux.json
+post	post/launchagent.sh	-

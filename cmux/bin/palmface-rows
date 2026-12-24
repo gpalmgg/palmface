@@ -1,0 +1,28 @@
+#!/bin/sh
+''''true; if [ -n "${PALMFACE_PYTHON:-}" ]; then exec "$PALMFACE_PYTHON" -I -B "$0" "$@"; elif xcode-select -p >/dev/null 2>&1; then exec /usr/bin/python3 -I -B "$0" "$@"; else echo "palmface-rows needs the Command Line Tools: run xcode-select --install" >&2; exit 1; fi # '''
+"""palmface-rows: the command for Palmface's cmux rows (`palmface-rows --help` lists what it does).
+
+Puts <dir of this file>/../lib on sys.path (symlinks resolved) and runs agent_rows.cli.
+
+The first two lines are a shell/Python polyglot: sh runs line 2, Python reads the same line as a
+string and goes on. Which Python sh starts: PALMFACE_PYTHON when set; else /usr/bin/python3 when
+`xcode-select -p` says the Command Line Tools are there; else it prints one line and exits 1
+without starting /usr/bin/python3 (which on a Mac without them only offers to install them). The
+LaunchAgent runs this file, so it follows the same rule. The
+interpreter starts with -B from its first instruction and writes no bytecode at all, not even for
+its own startup modules (the Command Line Tools' python 3.9 would otherwise leave .pyc files under
+~/Library/Caches/com.apple.python, which uninstall does not know about). -I ignores PYTHON*
+variables and keeps the script's directory off sys.path.
+"""
+import os
+import sys
+
+os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")  # for any python this one starts
+
+_here = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(_here), "lib"))
+
+from agent_rows.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

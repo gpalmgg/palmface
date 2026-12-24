@@ -1,0 +1,10 @@
+# Palmface picker folders. To use it, copy this file to folders.tsv in the same folder
+# (.config/palmface/cmux/ under your home). The kit never writes folders.tsv itself.
+# One line per folder, a TAB between the two columns:
+#   <folder under your projects folder><TAB><cmux sidebar group name, optional>
+# A folder with a "/" in it (a folder inside a repo) is added to the picker's list.
+# A group name files the new cmux row into the sidebar group of that name, if one exists.
+# The three lines below are invented examples: replace them with your own.
+example-app	Work
+example-app/docs	Work
+notes	Personal

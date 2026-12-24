@@ -1,0 +1,12 @@
+{
+  "appearance": {"theme": "synthetic-sand"},
+  "actions": {},
+  "ui": {
+    "surfaceTabBar": {
+      "buttons": [
+        "cmux.newBrowser",
+        "cmux.splitRight"
+      ]
+    }
+  }
+}

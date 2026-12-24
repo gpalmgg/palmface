@@ -1,0 +1,3 @@
+# fixture: a layer whose post script changes something outside the files and registers its undo
+copy	file.txt	.config/undo-demo/file.txt
+post	post.sh	-

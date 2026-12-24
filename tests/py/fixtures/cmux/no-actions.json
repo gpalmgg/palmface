@@ -1,0 +1,13 @@
+{
+  "appearance": {
+    "theme": "synthetic-moss"
+  },
+  "ui": {
+    "surfaceTabBar": {
+      "buttons": [
+        "cmux.newTerminal",
+        "cmux.splitDown"
+      ]
+    }
+  }
+}

@@ -7,6 +7,12 @@
 ghostty_app = ["/Applications", File.expand_path("~/Applications")].any? { |d| File.exist?("#{d}/Ghostty.app") }
 ghostty_brew = Dir.exist?("#{ENV.fetch("HOMEBREW_PREFIX", "/opt/homebrew")}/Caskroom/ghostty")
 cask "ghostty" unless ghostty_app && !ghostty_brew
+# cmux: a terminal app that reads Ghostty's settings, for Palmface's cmux layer. It needs macOS 14; on
+# macOS 13 the kit keeps Ghostty (the cmux layer's post note says so). Tested with 0.65.2; cmux
+# updates itself. Downloaded by hand? Then the cask would fail on the existing app; skip it.
+cmux_app = ["/Applications", File.expand_path("~/Applications")].any? { |d| File.exist?("#{d}/cmux.app") }
+cmux_brew = Dir.exist?("#{ENV.fetch("HOMEBREW_PREFIX", "/opt/homebrew")}/Caskroom/cmux")
+cask "cmux" unless cmux_app && !cmux_brew
 cask "font-maple-mono"
 brew "starship"
 brew "tmux"
@@ -18,7 +24,7 @@ brew "bat"
 brew "fzf"
 brew "zoxide"
 brew "git-delta"
-brew "jq"            # macOS 15+ ships /usr/bin/jq; install.sh needs jq only for json layers
+brew "jq"            # install.sh needs jq for json lines; macOS 26 also ships /usr/bin/jq
 
 # ── Claude Code ──
 brew "node"          # runs the statusline (~/.claude/palmface/statusline). Already use nvm,

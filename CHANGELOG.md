@@ -1,5 +1,30 @@
 # Changelog
 
+## v0.3.0
+
+cmux as the terminal, a new chain engine, six skills, and one hook that uses the network.
+
+- **cmux layer** (`--cmux`, part of `--all`). Splices Palmface's keys into
+  `~/.config/cmux/cmux.json` as text (your comments and values stay), adds a `.zshrc` block and
+  `palmface-rows doctor`. Tested with cmux 0.65.2; cmux needs macOS 14, and macOS 13 keeps Ghostty.
+- **Rows for Claude sessions** in cmux's sidebar: the `+` picker (`palmface-pick`, your
+  `folders.tsv`), sleep and wake for idle sessions, and a row per running chain.
+- **The session namer** names each new session from its first prompt (at most 1500 characters),
+  sent to Anthropic through your own Claude login: usually one small call (at most 6) from your
+  usage. It is the one
+  Palmface hook that uses the network. `PALMFACE_NAMER=off` turns it off.
+- **`--rows`, opt-in, never in `--all`.** A LaunchAgent and cmux's `automation` socket mode for
+  the chain rows. Any program running as you can then drive cmux; uninstall stops the agent first.
+- **`/palmface-chain`** has a new engine: headless sessions in tmux, a prove round after each
+  build session, logs under `~/.claude/palmface/state/`. `/palmface-prove` gains a chain mode.
+- **Six new skills:** code-review, scaffold, prompt-engineer, research-methodology,
+  ultimate-plan, deep-research. Skills are now 28.
+- **Voice, for upgraders from v0.1.1.** That install turned voice on, and later installs keep
+  your settings as they are. To switch it off, type `/voice`.
+- **Dev only.** 258 Python tests ported with the cmux code, new suites for cmux, the chain stubs
+  and `--rows`, and minimum test counts in `tests/floors.tsv`. The Windows release planned as
+  v0.3.0 will be renumbered when it is planned again.
+
 ## v0.2.0
 
 Five fixes, a new skill for call transcripts, and some upkeep.

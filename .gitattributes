@@ -1,0 +1,23 @@
+# LF for everything the kit ships, so Git Bash on Windows (core.autocrlf=true) can read the scripts.
+# Never add a catch-all auto-detect rule: it can renormalise the committed build statusline/dist/*.js and break hash-pinned tests.
+# Files outside these globs are never read by Git Bash on Windows (Mac-only configs, statusline/src, licences) and are left alone.
+*.sh text eol=lf
+*.tsv text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.lua text eol=lf
+*.toml text eol=lf
+*.cow text eol=lf
+*.bash text eol=lf
+*.js text eol=lf
+*.ps1 text eol=lf
+*.block text eol=lf
+*.txt text eol=lf
+*.yml text eol=lf
+*.py text eol=lf
+*.zsh text eol=lf
+*.plist text eol=lf
+*.jsonc text eol=lf
+# The two extensionless commands under cmux/bin (palmface-rows, and palmface-pick later) are read as LF too.
+cmux/bin/* text eol=lf
+*.ttf binary

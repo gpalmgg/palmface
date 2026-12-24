@@ -1,6 +1,6 @@
 # Palmface's skills
 
-Palmface installs 22 skills at `~/.claude/skills/palmface-*/`. Each one is a folder with a
+Palmface installs 28 skills at `~/.claude/skills/palmface-*/`. Each one is a folder with a
 `SKILL.md` that says what it does and when to use it. The user can type `/palmface-<name>`, and
 you load one yourself when its description fits the task. The `palmface-` prefix keeps them
 apart from the user's own skills and from Claude Code's built-in commands.
@@ -24,7 +24,9 @@ Every stage writes into one folder per piece of work in the user's project,
 |---|---|---|
 | `/palmface-seedbed` | find the structure in messy fragments (notes, transcripts, pasted research) | `fragments.md` |
 | `/palmface-intake` | turn an idea into a brief: goal, constraints, success criteria, scope, size | `brief.md` |
+| `/palmface-scaffold` | make a project planning-ready, once: fill the gaps in its docs and `CLAUDE.md` (it asks before writing, and never overwrites) | `CLAUDE.md`, `ARCHITECTURE.md`, `TASKS.md`, `ROADMAP.md`, `DECISIONS.md`, `LESSONS-LEARNED.md`, `verify.sh`, `docs/plans/` (only what is missing and approved) |
 | `/palmface-deep-plan` | research the code, then plan one feature or milestone, with acceptance criteria that test behaviour | `research.md`, `plan.md`, `build-spec.md` |
+| `/palmface-ultimate-plan` | the planning entry point: the local `/palmface-deep-plan` by default; with `--cloud` and the user's yes, Claude Code's cloud planning (ultraplan) does the research, and the repository's code goes to Anthropic's cloud. Then deep-plan's sections 3 to 6 draft the plan | `brief.md`, `research.md`, `plan.md`, `build-spec.md` (and `.ultraplan-prompt.txt` with `--cloud`) |
 | `/palmface-metaplan` | split work too big for one session into numbered sessions | `metaplan.md`, `vN-session-prompt.md`, `vN-handoff.md` |
 | `/palmface-stress-test` | challenge a plan with a fresh-eyes review (PASS / PASS WITH RISKS / FAIL) | `stress-test.md` |
 | `/palmface-heartwood` | a three-agent evaluation: bug hunt, steelman, or spec ambiguity | `heartwood-<mode>.md` |
@@ -32,6 +34,7 @@ Every stage writes into one folder per piece of work in the user's project,
 | `/palmface-canopy` | look at a plan from three future timelines and compare them | `canopy.md` |
 | `/palmface-build` | build an approved plan task by task, with every task reviewed against its criteria | ticks in `build-spec.md` |
 | `/palmface-qc` | check what was just built, with fresh eyes, before the user looks | `qc.md` |
+| `/palmface-code-review` | `request`: a fresh reviewer subagent goes over the code before merge; `receive`: weigh review feedback, verify it, and apply what holds | nothing (the review comes back in the conversation) |
 | `/palmface-prove` | acceptance-test a build through its real interfaces, with evidence | `prove.md` |
 | `/palmface-look` | a visual gate: 2–3 directions on a contact sheet, then the user picks | a local `sheet.html` |
 | `/palmface-retro` | a retrospective from real data, then a short interview | `retro.md` |
@@ -44,6 +47,9 @@ it finds, then build. Stacking all four mostly costs tokens.
 | Skill | Use it to |
 |---|---|
 | `/palmface-honest-take` | give a structured, sceptical verdict on an idea or a feasibility question |
+| `/palmface-research-methodology` | check a claim, a source or a research output: corroborate it on four axes, rate the source's credibility, run the bias checklist, and state how confident to be. Findings go to a file such as `docs/research/<slug>.md`, with an optional source log in `docs/research/sources.md` |
+| `/palmface-deep-research` | research a topic from 4 to 8 angles with parallel general-purpose subagents, then one synthesis subagent; it costs real tokens, so it states the track count and cost first and asks before 7 to 8 tracks. Writes one file per track and `synthesis.md` in `research/<topic-slug>/` |
+| `/palmface-prompt-engineer` | design a prompt for an LLM-powered app: system prompt structure, few-shot examples, output format and how to evaluate it |
 | `/palmface-transcript` | turn a call transcript into a checked record: actions, decisions, questions, ideas, people, numbers, each with its line and a verbatim quote, in `transcripts/` |
 | `/palmface-listen` | turn a multi-point message into a numbered checklist and handle every point |
 | `/palmface-status` | see where a piece of work stands and what comes next (keeps `state.json`) |

@@ -1,0 +1,55 @@
+// Palmface's cmux settings: install.sh adds these keys to cmux's own cmux.json and
+// uninstall.sh takes them back out. A value you already set there wins.
+// The actions run commands by their bare names: the .zshrc block puts Palmface's
+// cmux bin folder on PATH, so no home path is written here.
+{
+  "schemaVersion": 1,
+  "actions": {
+    // the "+" button (ui.newWorkspace.action below): pick a project folder, Claude starts there
+    "palmface-new-session": {
+      "type": "workspace",
+      "title": "New Claude session (pick a project)",
+      "command": "palmface-pick"
+    },
+    // in the command palette: check the whole setup (read-only)
+    "palmface-doctor": {
+      "type": "command",
+      "title": "Palmface doctor",
+      "command": "palmface-rows doctor"
+    },
+    // the tab-bar sleep button and the palette: sleep this row's claude (only when you click;
+    // a busy session or a running command is refused). Enter or a click on the row wakes it.
+    "palmface-sleep": {
+      "type": "command",
+      "title": "Sleep this session",
+      "tooltip": "Sleep this session (gray, frees memory)",
+      "icon": "moon.zzz",
+      "target": "newTabInCurrentPane",
+      "palette": true,
+      "command": "palmface-rows sleep; exit"
+    },
+    // in the command palette: pick several rows and sleep each one
+    "palmface-sleep-many": {
+      "type": "command",
+      "title": "Sleep sessions…",
+      "tooltip": "Pick sessions to sleep",
+      "target": "newTabInCurrentPane",
+      "palette": true,
+      "command": "palmface-rows sleep-pick; exit"
+    }
+  },
+  "ui": {
+    "newWorkspace": {
+      "action": "palmface-new-session"
+    },
+    // a list here replaces cmux's own one, so it starts with cmux's four default buttons;
+    // if you already have a list, install only appends palmface-sleep to it
+    "surfaceTabBar": {
+      "buttons": ["cmux.newTerminal", "cmux.newBrowser", "cmux.splitRight", "cmux.splitDown", "palmface-sleep"]
+    }
+  },
+  "sidebar": {
+    "compactAgentStatus": true,
+    "showPorts": false
+  }
+}

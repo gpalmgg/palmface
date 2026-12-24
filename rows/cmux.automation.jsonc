@@ -1,0 +1,9 @@
+// Palmface's rows layer (--rows only): the one cmux setting the chain rows need.
+// automation lets palmface-rows, started by the LaunchAgent outside cmux, talk to cmux's socket.
+// If your cmux.json already sets socketControlMode (to anything), install leaves it as it is and
+// prints the line to change by hand; `palmface-rows doctor` reports it while the LaunchAgent is on.
+{
+  "automation": {
+    "socketControlMode": "automation"
+  }
+}

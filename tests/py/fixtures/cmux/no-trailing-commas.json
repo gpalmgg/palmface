@@ -1,0 +1,23 @@
+// synthetic settings without trailing commas
+{
+  /* block comment in the root */
+  "appearance": {
+    "theme": "synthetic-dawn" // theme comment
+  },
+  "actions": {
+    "synthetic-hello": {
+      "type": "command",
+      "title": "Hello",
+      "command": "echo hi"
+    } // end of the unrelated action
+  },
+  "ui": {
+    "surfaceTabBar": {
+      "buttons": [
+        "cmux.newTerminal",
+        "cmux.splitRight" // last button comment
+      ]
+    }
+  }
+}
+// after the object

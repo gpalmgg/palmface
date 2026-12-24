@@ -17,6 +17,7 @@ if [ $# -eq 0 ]; then sed -n '6p' "$0" | sed 's/^# //' >&2; exit 2; fi
 for seed in empty seeded; do
   echo "== $seed home: install.sh $*"
   H=$(new_home) || exit 2
+  export PALMFACE_APP_DIRS="$H/Applications" # the cmux post looks for cmux.app here, never in the real /Applications
   if [ "$seed" = seeded ]; then seed_home "$H"; fi
   S0=$(snapshot "$H")
 

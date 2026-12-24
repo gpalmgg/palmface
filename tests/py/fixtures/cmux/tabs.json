@@ -1,0 +1,13 @@
+{
+	"appearance": {
+		"theme": "synthetic-tab"
+	},
+	"ui": {
+		"surfaceTabBar": {
+			"buttons": [
+				"cmux.newTerminal",
+				"cmux.splitRight"
+			]
+		}
+	}
+}

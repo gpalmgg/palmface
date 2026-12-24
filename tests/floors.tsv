@@ -1,0 +1,16 @@
+# suite	min	per-pass (install flags for each pass, ";" between passes; "-" for one plain run)
+framework	221	-
+smoke-terminal	174	-
+smoke-claude	179	-
+smoke-skills	309	-
+integration	126	-
+leak-scan-selftest	61	-
+fresh-home	20	--all --no-post;--terminal --no-post;--claude --no-post;--all --rows --no-post
+ci-hygiene	16	-
+agent-rows	322	-
+stubs	36	-
+smoke-cmux	152	-
+chain-stubs	188	-
+rows-optin	76	-
+mac-golden	37	-
+owner-strings	19	-

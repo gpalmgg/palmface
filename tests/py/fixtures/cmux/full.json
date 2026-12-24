@@ -1,0 +1,34 @@
+// synthetic cmux settings, every value invented
+/* block comment at the top
+   of the file */
+{
+  // line comment inside the root
+  "appearance": {
+    "theme": "synthetic-dusk", // comment after a value
+    "fontSize": 13,
+  },
+  /* block comment between members */
+  "sidebar": {
+    "width": 240,
+    "label": "🧪 synthetic",
+  },
+  "actions": {
+    // comment before the unrelated action
+    "synthetic-hello": {
+      "type": "command",
+      "title": "Hello",
+      "command": "echo hi",
+    },
+  },
+  "ui": {
+    "surfaceTabBar": {
+      "buttons": [
+        "cmux.newTerminal",
+        "cmux.splitRight",
+      ],
+    },
+  },
+  "terminal": {"scrollback": 1000,},
+}
+// comment after the closing brace
+/* final block comment */

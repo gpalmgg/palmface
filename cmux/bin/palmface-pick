@@ -1,0 +1,176 @@
+#!/bin/zsh -f
+# What cmux's "+" (new workspace) button runs. Pick a project folder, the new
+# row is filed into a sidebar group, and Claude starts in that folder. The row's
+# locked name is released, so the sidebar shows the session's own name.
+#
+# Projects root, first match wins:
+#   $PALMFACE_PROJECTS (if set and a directory), ~/Projects,
+#   then the first of ~/code ~/dev ~/src that exists.
+# No root: no list at all, Claude starts in the home folder.
+# Folders under the root are listed, the ones used with Claude most recently
+# first (the folder's Claude history, else the folder's own modification time).
+#
+# Folders file: ~/.config/palmface/cmux/folders.tsv
+#   Lines "<folder under the root><TAB><sidebar group, optional>".
+#   - a folder with a "/" in it (a subfolder of a repo) is added to the list;
+#   - a group name files the new row into the cmux sidebar group of that name;
+#   - blank lines and lines starting with # are ignored; a trailing / is trimmed;
+#   - entries starting with / or with a .. path part are skipped (stay under the root).
+#   folders.example.tsv next to it shows the format. No file = the plain list.
+#
+# Env vars:
+#   PALMFACE_PROJECTS  the projects root (see above)
+#   CLAUDE_PICK_DRY    if non-empty, print "WOULD START claude in <dir> (group: ...)"
+#                      instead of starting Claude (for tests)
+#
+# Needs fzf for the picker (without it: a numbered list, answer with a number,
+# Enter alone = home folder). Filing into groups needs jq. Esc or an empty pick
+# = Claude in the home folder. uninstall.sh takes the "+" action back out of
+# cmux.json.
+
+emulate -L zsh
+zmodload zsh/stat 2>/dev/null
+setopt null_glob extended_glob
+
+FOLDERS=$HOME/.config/palmface/cmux/folders.tsv
+
+# --- projects root ---
+root=
+if [[ -n $PALMFACE_PROJECTS && -d $PALMFACE_PROJECTS ]]; then
+  root=${PALMFACE_PROJECTS%/}
+elif [[ -d $HOME/Projects ]]; then
+  root=$HOME/Projects
+else
+  for d in $HOME/code $HOME/dev $HOME/src; do
+    [[ -d $d ]] && { root=$d; break; }
+  done
+fi
+enc=${root//[^A-Za-z0-9]/-}-
+
+# --- cmux ---
+cx=
+c=$(command -v cmux 2>/dev/null)
+for c in $c /Applications/cmux.app/Contents/Resources/bin/cmux $HOME/Applications/cmux.app/Contents/Resources/bin/cmux; do
+  [[ -n $c && -x $c && ! -d $c ]] && { cx=$c; break; }
+done
+incmux=
+# Inside tmux the workspace id can be a stale copy from the tmux server's own environment, so the
+# row is left alone there rather than renaming or filing the wrong one.
+if [[ -n $CMUX_WORKSPACE_ID && -n $cx ]]; then
+  if [[ -n $TMUX ]]; then
+    print -u2 'palmface-pick: inside tmux, so the cmux row is not renamed or filed (its workspace id there can be stale)'
+  else
+    incmux=1
+  fi
+fi
+
+typeset -A group_of seen
+typeset -a rows
+
+recency() {  # newest of: the folder's Claude history dir, else the folder itself
+  local rel=$1 t=0 p
+  local -a st
+  for p in "$HOME/.claude/projects/"${enc}${rel//[^A-Za-z0-9]/-}(N/); do
+    st=(); zstat -A st +mtime -- $p 2>/dev/null && t=$st[1]
+  done
+  if (( t == 0 )); then
+    st=(); zstat -A st +mtime -- $root/$rel 2>/dev/null && t=$st[1]
+  fi
+  print -r -- $t
+}
+
+have_file=
+[[ -r $FOLDERS ]] && have_file=1
+
+if [[ -n $root ]]; then
+  if [[ -n $have_file ]]; then
+    while IFS= read -r fl || [[ -n $fl ]]; do
+      fl=${fl%$'\r'}                       # a file saved with Windows line ends
+      rel=${fl%%$'\t'*} grp=
+      [[ $fl == *$'\t'* ]] && grp=${fl#*$'\t'}
+      grp=${${grp##[[:space:]]#}%%[[:space:]]#}
+      [[ -z $rel || $rel == \#* ]] && continue
+      rel=${rel%/}
+      [[ -z $rel || $rel == /* || /$rel/ == */../* ]] && continue
+      [[ -n $grp ]] && group_of[$rel]=$grp
+      if [[ $rel == */* && -d $root/$rel && -z ${seen[$rel]} ]]; then
+        seen[$rel]=1
+        rows+=("$(recency $rel)	${rel:t}  · ${rel:h}	$rel")
+      fi
+    done < $FOLDERS
+  fi
+  for d in $root/*(-/N); do                # symlinked folders too
+    n=${d:t}
+    rows+=("$(recency $n)	$n	$n")
+  done
+fi
+
+# newest first; each line becomes "<display><TAB><folder>"
+lines=()
+for r in ${(On)rows}; do lines+=("${r#*$'\t'}"); done
+
+pick=
+if (( $#lines )); then
+  if (( $+commands[fzf] )); then
+    line=$(print -rl -- $lines | fzf --reverse --height=100% --no-info --prompt='project> ' \
+      --delimiter=$'\t' --with-nth=1 --header='type to search · Enter: start Claude there · Esc: home folder')
+    [[ $line == *$'\t'* ]] && pick=${line#*$'\t'}
+  else
+    print -u2 'palmface-pick: fzf not found, pick by number (Enter alone: home folder)'
+    i=0
+    for l in $lines; do
+      (( i++ ))
+      printf '%3d) %s\n' $i ${l%%$'\t'*} >&2
+    done
+    print -u2 -n 'number> '
+    ans=
+    read -r ans || ans=
+    if [[ $ans == <1-> && $#ans -le 6 ]] && (( 10#$ans <= $#lines )); then
+      l=$lines[$((10#$ans))]
+      pick=${l#*$'\t'}
+    fi
+  fi
+fi
+
+grp=
+if [[ -n $pick && -d $root/$pick ]] && cd -- $root/$pick 2>/dev/null; then
+  grp=${group_of[$pick]}
+else
+  pick=
+  cd ~
+fi
+
+if [[ -n $incmux ]]; then
+  # the row's locked name is released on every path, so the session's own name shows
+  CMUX_QUIET=1 $cx workspace-action --workspace "$CMUX_WORKSPACE_ID" --action clear-name >/dev/null 2>&1
+  if [[ -z $pick ]]; then
+    :                                     # home folder: nothing to file
+  elif [[ -z $have_file ]]; then
+    print -u2 'palmface-pick: no folders file (~/.config/palmface/cmux/folders.tsv), so rows are not filed into groups; folders.example.tsv next to it shows the format'
+  elif [[ -n $grp ]]; then
+    if (( ! $+commands[jq] )); then
+      print -u2 "palmface-pick: jq not found, so this row is not filed into group \"$grp\""
+    else
+      out=$(CMUX_QUIET=1 $cx workspace-group list --json 2>/dev/null | jq -r --arg n "$grp" \
+        '(if type == "object" then .groups else . end) | .[]? | select(.name? == $n) | (.ref // .id) // empty' 2>/dev/null)
+      gref=${out%%$'\n'*}
+      if [[ -n $gref ]]; then
+        CMUX_QUIET=1 $cx workspace-group add --group "$gref" --workspace "$CMUX_WORKSPACE_ID" >/dev/null 2>&1
+      else
+        print -u2 "palmface-pick: no cmux group named \"$grp\", so this row is not filed"
+      fi
+    fi
+  fi
+fi
+
+if [[ -n $CLAUDE_PICK_DRY ]]; then
+  print -r -- "WOULD START claude in $PWD (group: ${grp:-none})"
+  exit 0
+fi
+if (( ! $+commands[claude] )); then
+  # cmux may close the row when this script ends, so wait for a key before going
+  print -u2 'palmface-pick: claude is not on PATH (install Claude Code, then open a new row); press Enter to close'
+  read -r _ || true
+  exit 127
+fi
+exec claude

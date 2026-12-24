@@ -1,0 +1,12 @@
+// my demo settings (invented values)
+{
+  "$schema": "https://example.invalid/demo.schema.json",
+  "schemaVersion": 1,
+  /* one action of my own */
+  "actions": {
+    "user.mine": { "type": "command", "command": "echo mine" },
+  },
+  "sidebar": {
+    "width": 300, // I set this myself
+  },
+}

@@ -1,0 +1,18 @@
+{
+  "links": {
+    "home": "https://example.invalid/a//b",
+    "note": "/* not a comment */",
+    "path": "// still a string 🧪 synthetic"
+  },
+  "actions": {
+    "synthetic-echo": {
+      "type": "command",
+      "command": "echo \"/* not a comment */\""
+    }
+  },
+  "ui": {
+    "surfaceTabBar": {
+      "buttons": ["cmux.newTerminal", "cmux.splitRight"]
+    }
+  }
+}

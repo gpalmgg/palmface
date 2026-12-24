@@ -15,6 +15,43 @@ Principles:
 - **Evidence or it did not happen.** Every PASS cites a command and its output, or a saved screenshot.
 - **No persona.** There is no imagined person to simulate. You work from the spec and the user's stated goals only.
 
+## Chain mode
+
+Active only in a prove session that `/palmface-chain` started: its environment has `CHAIN_PHASE=prove` (with `PALMFACE_AUTOPILOT=on`, `CHAIN_NAME`, `CHAIN_TAG` and `CHAIN_SHOTS`), and its prompt names the files below. Anywhere else this section is ignored and the rest of the skill runs as written. Where the two disagree, this section wins, and the session prompt wins over both. The loop's rules are in `~/.claude/skills/palmface-chain/references/contract.md`. The prompt gives the exact paths of the report, the shots folder, the handoff, the ledger, `for-you.md`, `prove.md` and the heavy-lock command: use those, not the interactive `prove.md` and `prove/fresh/` layout.
+
+**Tool order for driving the thing.** Use the first that works, fall back down the list, and say in the handoff which one you used.
+1. The shell: run the command, call the URL with `curl`, read the output, the files produced and the logs. For a CLI, a library or files, a saved command transcript is the evidence; there are no screenshots to take.
+2. Your own browser tools, if this session has any (a browser-automation or devtools tool; load deferred ones with ToolSearch before the first browser step). The kit wires no browser tool of its own. Screenshots go to the shots folder (`CHAIN_SHOTS` points at it), one per screen or state you judge, named for what it shows.
+3. No browser tool at all: say so in the handoff, judge from the shell and the files, and list what you could not see.
+
+**No stops.**
+- No questions (there is no question tool), no `LOOK: awaiting the user`, no escalation, no "ask after three rounds". The chain reads the report and decides what runs next.
+- Fix nothing in the product, not even a typo: the chain's fix session reads the report. You write only the report, `for-you.md`, the handoff, and the ledger and `prove.md` corrections below.
+- Never judge the look. Taste is class C and goes to `for-you.md`; facts only the user knows are class D.
+- Native desktop apps that need screen control are skipped: list them under "Waiting on you" in `for-you.md` and in the handoff. The skip is not a defect.
+- The thing does not start, or the failure is architectural and no fix session could address it: that is `VERDICT: BROKEN`. Write it up and finish.
+
+**Testers and files.** The two-tester split above does not apply here: you are the tester, and the fresh reviewer the prompt asks for is the second pair of eyes. Every subagent runs on its own (one at a time) and writes its notes to a file in the round's folder under the log folder the prompt names (`prove-<N>-<round>/`), never only into the conversation. You merge everything into the one report and commit it. Test runners, installs and builds go through the heavy lock, `~/.claude/skills/palmface-chain/scripts/heavy.sh <command>` (one heavy job at a time, never nested); a server that keeps running is never wrapped: start it with its output sent to a file.
+
+**Scope.** What the build session changed (its handoff and `git log`) plus every ledger row with status `open`, `fixed` or `repeated`. `prove.md` says how to start and stop the thing, which flows to walk and what is off-limits. Stop what you started when you are done.
+
+**Classes and evidence.**
+- **A**, a catchable defect: a bug, a broken flow, an error, wrong data or a wrong count, a typo, or a ledger item that came back (a repeat is always A).
+- **B**, predictable taste: something the ledger or the brief's Taste anchors or Never list show the user rejects, cited.
+- **C**, taste, direction or a call only the user can make; the loop never fixes it. **D**, a fact only the user knows. Both go to `for-you.md` too.
+- Every finding has an id `P-<N>-<round>-<k>`, a class, one line, and its evidence: a screenshot path, a saved command output, or a ledger id. No evidence, no finding. A criterion ticked in the build spec that you cannot reproduce is a finding.
+
+**The ledger holds the user's words only.** Never add a row: new findings live in the report. Change a row's status only on this round's check: `fixed` when its check passed (a `repeated` row whose check passes goes back to `fixed`), `repeated` when a fixed row failed again, `repeated x2` and so on when a repeated row fails again; an `open` row that still fails stays `open`. When a check is itself wrong (a literal grep that misses wording that holds in substance, a premise the repo does not meet), the product is fine and the harness is not: list it in the report under `## Harness fixes`, never as A, B, C or D and never in `for-you.md`. Then correct that row's `check` column (never the user's words, class or id) or the wrong line of `prove.md`, rerun it, and record before and after.
+
+**The report ends with the two machine lines**, exactly, as its last two lines, with nothing after them:
+
+```
+VERDICT: CLEAN|FIXABLE|BROKEN
+COUNTS: A=<n> B=<n> C=<n> D=<n>
+```
+
+`VERDICT: CLEAN` when A+B is 0; `VERDICT: FIXABLE` when A+B is above 0 and the thing runs; `VERDICT: BROKEN` when it does not start or no fix session could address it. If you cannot finish, still write the report with `VERDICT: BROKEN` and the reason: a report without the two lines counts as a failed session, and the chain runs it again.
+
 ## Inputs
 
 Find the plan folder `docs/plans/<slug>/` (argument, or the most recently changed one). Read:

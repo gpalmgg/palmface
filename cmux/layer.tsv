@@ -1,0 +1,23 @@
+# cmux layer — what install.sh writes for this layer. Part of --all (last), or --cmux alone.
+# One line per entry, TAB-separated:  mode<TAB>src<TAB>dest
+#   mode  copy | tree | block | json | jsonc | post
+#   src   path relative to this directory
+#   dest  path relative to $HOME (no leading / or ~, no ..); "-" for post
+# Full contract: "Install contract" in docs/contracts.md.
+#
+# Outside the kit roots this layer writes only Palmface's keys into ~/.config/cmux/cmux.json
+# (spliced as text: your comments and values stay), one small block in ~/.zshrc, and the session
+# namer's three hook entries into ~/.claude/settings.json (merged beside yours; none with
+# PALMFACE_NAMER=off at install). The namer is the one Palmface hook that uses the network.
+# Inside the kit root ~/.config/palmface/cmux/ it puts the agent_rows package (lib/), the
+# palmface-rows and palmface-pick commands (bin/, on PATH through the .zshrc block) and
+# folders.example.tsv (the picker's folders file is folders.tsv: you copy the example; the kit never writes it).
+jsonc	cmux.fragment.jsonc	.config/cmux/cmux.json
+block	zshrc.block	.zshrc
+tree	lib	.config/palmface/cmux/lib
+copy	bin/palmface-rows	.config/palmface/cmux/bin/palmface-rows
+copy	bin/palmface-pick	.config/palmface/cmux/bin/palmface-pick
+copy	folders.example.tsv	.config/palmface/cmux/folders.example.tsv
+tree	namer	.claude/palmface/hooks/session-namer
+json	settings.namer.json	.claude/settings.json	drop-if:PALMFACE_NAMER=off:hooks
+post	post/cmux-check.sh	-

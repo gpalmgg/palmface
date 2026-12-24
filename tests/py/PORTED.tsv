@@ -1,0 +1,17 @@
+source_file	source_tests	ported_tests	reason
+test_rows_jsonc.py	43	43	ported c1 as tests/py/test_jsonc.py
+test_hook.py	67	67	ported c9 as tests/py/test_hook.py; runs outside the sandbox (hook.py reads ps)
+test_namer.py	63	54	ported c9 as tests/py/test_namer.py; its 9 BatchTests test name_batch, dropped with the backfill (code not shipped)
+test_rows_cmuxcli.py	3	3	ported c10 as tests/py/test_cmuxcli.py
+test_rows_doctor.py	5	5	ported c10 as tests/py/test_doctor.py; keys, label, seam and installed path follow the kit doctor
+test_rows_flags.py	12	12	ported c10 as tests/py/test_flags.py; move is not shipped, chains returns to its subcommand check in c13
+test_rows_lib.py	7	0	tests tests/live/rows_lib.sh (against a stub), the source's scratch-row harness for its live runs in a real cmux; the kit has no live runs and only cmuxcli.py runs the cmux CLI (code not shipped)
+test_rows_procs.py	7	7	ported c10 as tests/py/test_procs.py; runs outside the sandbox (procs.py reads ps)
+test_rows_sleep.py	15	15	ported c12 as tests/py/test_sleep.py; runs outside the sandbox (the code under test reads ps)
+test_rows_card.py	17	17	ported c12 as tests/py/test_card.py; runs outside the sandbox (the code under test reads ps)
+test_rows_chains.py	35	35	ported c13 as tests/py/test_chains.py; runs sealed (private tmux server, no ps); the ChainLauncher tests wait for the launcher bar; RealChainDir.test_real_dir_read_only skips by design without ROWS_REAL_CHAIN_DIR
+skip:test_chains.RealChainDir.test_real_dir_read_only	0	0	skips by design: ROWS_REAL_CHAIN_DIR (a real chain log dir, read-only) is unset in the suite; counted in the 35 above
+test_backfill.py	48	0	code not shipped
+test_rows_move.py	9	0	code not shipped
+test_kit.py	32	0	code not shipped
+test_rows_kit.py	15	0	code not shipped

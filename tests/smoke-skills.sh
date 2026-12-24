@@ -79,7 +79,7 @@ lines=$(grep -v '^#' "$KIT/skills/layer.tsv" | grep -v '^[[:space:]]*$')
 want=$(for s in $SKILLS; do printf 'tree\t%s\t.claude/skills/%s\n' "$s" "$s"; done)
 check "layer.tsv has exactly one tree line per skill folder ($NSKILLS), each to ~/.claude/skills/<name>" \
   '[ "$lines" = "$want" ]' "$(diff <(printf '%s\n' "$want") <(printf '%s\n' "$lines"))"
-check "the curated set is about twenty skills" '[ "$NSKILLS" -ge 15 ] && [ "$NSKILLS" -le 25 ]' "$NSKILLS"
+check "the curated set is twenty to thirty skills" '[ "$NSKILLS" -ge 20 ] && [ "$NSKILLS" -le 30 ]' "$NSKILLS"
 check "README.md and claude/references/skills.md state the number of skill folders ($NSKILLS)" \
   'grep -qF "$NSKILLS \`palmface-*\` skills" "$KIT/README.md" && grep -qF "installs $NSKILLS skills" "$KIT/claude/references/skills.md"' \
   "$(grep -n 'palmface-\*` skills' "$KIT/README.md"; grep -n 'installs [0-9]* skills' "$KIT/claude/references/skills.md")"
@@ -112,7 +112,9 @@ for s in $SKILLS; do
     fi
     case "$p" in *.sh)
       scripts=$((scripts + 1))
-      { [ -x "$d" ] && /bin/bash -n "$d" 2> /dev/null; } || scriptbad="$scriptbad $s/$p" ;;
+      # the shebang picks the parser: zsh scripts (the chain engine) parse under zsh -n, the rest under bash 3.2
+      if [ "$(head -1 "$d")" = '#!/bin/zsh' ]; then sh_n=/bin/zsh; else sh_n=/bin/bash; fi
+      { [ -x "$d" ] && "$sh_n" -n "$d" 2> /dev/null; } || scriptbad="$scriptbad $s/$p" ;;
     esac
   done < <(cd "$KIT/skills/$s" && find . -type f | sed 's|^\./||')
   if ! front=$(fm "$f"); then fmbad="$fmbad $s"; continue; fi
@@ -129,7 +131,7 @@ check "every frontmatter name equals its folder name" '[ -z "$namebad" ]' "bad:$
 check "every description is there and under 1024 characters" '[ -z "$descbad" ]' "bad:$descbad"
 check "frontmatter holds only name, description, argument-hint, disable-model-invocation (no tools, model, hooks or permissions)" \
   '[ -z "$keybad" ]' "$keybad"
-check "the skills' $scripts scripts are executable and parse under bash 3.2" '[ "$scripts" -ge 4 ] && [ -z "$scriptbad" ]' "bad:$scriptbad"
+check "the skills' $scripts scripts are executable and parse (zsh -n for a #!/bin/zsh shebang, else bash 3.2 -n)" '[ "$scripts" -ge 4 ] && [ -z "$scriptbad" ]' "bad:$scriptbad"
 check "only palmface-* skills were installed" \
   '[ "$(ls "$H/.claude/skills" | grep -cv "^palmface-")" = 0 ] && [ "$(ls "$H/.claude/skills" | wc -l | tr -d " ")" = "$NSKILLS" ]' "$(ls "$H/.claude/skills")"
 S=$(snapshot "$H")
@@ -157,9 +159,10 @@ TEXT="$WORK/shipped-text"
 alltext > "$TEXT"
 bad=""
 while IFS= read -r n; do
-  is_skill "$n" || [ "$n" = palmface-local ] || [ "$n" = palmface-backup ] || bad="$bad $n"
+  # a skill, the two folders, or a command the cmux layer ships (cmux/bin/palmface-rows, palmface-pick)
+  is_skill "$n" || [ "$n" = palmface-local ] || [ "$n" = palmface-backup ] || [ -f "$KIT/cmux/bin/$n" ] || bad="$bad $n"
 done < <(grep -oE 'palmface-[a-z]+(-[a-z]+)*' "$TEXT" | sort -u)
-check "every palmface-<name> named is a shipped skill (or the palmface-local or .palmface-backup folder)" '[ -z "$bad" ]' "dangling:$bad"
+check "every palmface-<name> named is a shipped skill (or the palmface-local or .palmface-backup folder, or a cmux/bin command)" '[ -z "$bad" ]' "dangling:$bad"
 SUPERPOWERS=" brainstorming writing-plans executing-plans test-driven-development systematic-debugging verification-before-completion requesting-code-review receiving-code-review subagent-driven-development dispatching-parallel-agents using-git-worktrees finishing-a-development-branch writing-skills "
 bad=""
 for t in $(grep -oE '`[a-z][a-z0-9-]*:[a-z][a-z0-9-]*`|superpowers:[a-z-]+' "$TEXT" | tr -d '`' | sort -u); do
@@ -385,7 +388,7 @@ printf '# Session 3\n\n## ⚠️ HUMAN GATE: publish\nWait for the owner.\n' > "
 printf 'done\n' > "$D/v1-handoff.md"
 GIT -C "$R" add -A && GIT -C "$R" commit -qm plan
 CH="$H/.claude/skills/palmface-chain/scripts/chain.sh"
-chain() { sealed - "$H" PATH="$STUB:$GITDIR:$BARE" /bin/bash "$CH" "$@" 2> "$ERR"; }
+chain() { sealed - "$H" PATH="$STUB:$GITDIR:$BARE" /bin/zsh "$CH" "$@" 2> "$ERR"; }
 HS0=$(snapshot "$H")
 out=$(chain run "$D" --dry-run); rc=$?
 check "run without --permission-mode refuses (exit 2) and says why" '[ $rc -eq 2 ] && grep -q "permission-mode is required" "$ERR"' "rc=$rc $(cat "$ERR")"
@@ -414,6 +417,33 @@ check "starting at a HUMAN GATE prompt is refused" '[ $rc -eq 71 ]' "rc=$rc $(ca
 out=$(chain status "$D"); rc=$?
 check "status works with no tmux server and no log" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -q "not running"' "rc=$rc $out"
 check "the chain script has no permission-bypass default anywhere" '! grep -q -- "--dangerously-skip-permissions" "$CH"'
+out=$(chain run "$D" --permission-mode acceptEdits --dry-run); rc=$?
+check "dry run under acceptEdits with prove on (the default): one warning line that prove and fix sessions may be denied tools, and the run goes on" \
+  '[ $rc -eq 0 ] && [ "$(grep -c "^warning: .*prove.*may be denied tools" "$ERR")" = 1 ] && grep "^warning: " "$ERR" | grep -q -- "--prove off" && printf "%s" "$out" | grep -q "sessions v2..v2"' "rc=$rc $(cat "$ERR")"
+out=$(chain run "$D" --permission-mode acceptEdits --prove off --dry-run); rc=$?
+check "dry run with --prove off: no prove warning" '[ $rc -eq 0 ] && [ "$(grep -c "may be denied tools" "$ERR")" = 0 ]' "rc=$rc $(cat "$ERR")"
+out=$(chain run "$D" --permission-mode bypassPermissions --dry-run); rc=$?
+check "dry run under bypassPermissions: no prove warning" '[ $rc -eq 0 ] && [ "$(grep -c "may be denied tools" "$ERR")" = 0 ]' "rc=$rc $(cat "$ERR")"
+CS="$H/.claude/skills/palmface-chain"
+PS="$H/.claude/skills/palmface-prove/SKILL.md"
+missing=""
+for r in contract pattern prove-session fix-session review-session ledger front-door; do [ -s "$CS/references/$r.md" ] || missing="$missing $r.md"; done
+# shellcheck disable=SC2012  # ls only lists the dir in the failure message
+check "the chain's seven references install with the skill" '[ -z "$missing" ]' "missing:$missing $(ls "$CS/references" 2>&1 | tr "\n" " ")"
+OPH="for.gu"
+OPH="${OPH}staf" # the source's placeholder and file name (any separator, any case), assembled so this file holds neither
+check "the references use the for-you placeholder; no owner placeholder or file name is left" \
+  'grep -q "{{FOR_YOU}}" "$CS/references/prove-session.md" && grep -q "{{FOR_YOU}}" "$CS/references/review-session.md" && ! grep -rqi -e "$OPH" "$CS" "$PS"' \
+  "$(grep -rni -e "$OPH" "$CS" "$PS" | head -3)"
+check "palmface-prove has one Chain mode section, with the two machine lines and the Harness fixes heading" \
+  '[ "$(grep -c "^## Chain mode" "$PS")" = 1 ] && grep -q "^VERDICT: CLEAN|FIXABLE|BROKEN$" "$PS" && grep -q "^COUNTS: A=<n> B=<n> C=<n> D=<n>$" "$PS" && grep -q "in the report under .## Harness fixes., never as A, B, C or D" "$PS"' "$(grep -n "Chain mode\|^VERDICT\|^COUNTS" "$PS")"
+check "Chain mode drives the thing from the shell first and wires no browser tool of its own" \
+  'sed -n "/^## Chain mode/,/^## Inputs/p" "$PS" | grep -q "^1\. The shell" && sed -n "/^## Chain mode/,/^## Inputs/p" "$PS" | grep -q "^2\. Your own browser tools" && ! grep -qi -e playwright -e "mcp__" "$PS"' "$(grep -n -i -e "^1\. " -e playwright "$PS" | head -3)"
+check "the chain SKILL documents --prove every|end|off, the prove warning and its allow rules, and has no self-launch section" \
+  'grep -q -F -- "--prove every\\|end\\|off" "$CS/SKILL.md" && grep -q "may be denied tools" "$CS/SKILL.md" && grep -q "Bash(curl:\*)" "$CS/SKILL.md" && [ "$(grep -c -i "self-launch" "$CS/SKILL.md")" = 0 ]' \
+  "$(grep -n -e "--prove" -e "denied tools" "$CS/SKILL.md" | head -4)"
+check "the chain's stub suite ships its prove-warning case" \
+  'grep -q "^c_warn()" "$CS/tests/run-stub-tests.sh" && grep "^ALL=(" "$CS/tests/run-stub-tests.sh" | grep -q " warn "' "$(grep -n "^c_warn\|^ALL=" "$CS/tests/run-stub-tests.sh" | cut -c1-80)"
 rm_home "$H"
 
 # ─────────────────────────────────────────────────────────────────────────────────────────
@@ -948,5 +978,44 @@ check "AC-7 no file from the source skill's private set (eval, LEDGER-SPEC, UPGR
 check "AC-7 no absolute home path in the skill folder or the transcript fixtures" \
   '[ -z "$(grep -rnE "/Users/|/home/" "$TSK" "$TF" 2> /dev/null)" ]' "$(grep -rnE "/Users/|/home/" "$TSK" "$TF" 2>&1)"
 rm_home "$TH"
+
+# ─────────────────────────────────────────────────────────────────────────────────────────
+echo
+echo "12. the skills added in v0.3: frontmatter, no home path, no owner name, no private tool"
+PORTED="palmface-code-review palmface-scaffold palmface-prompt-engineer palmface-research-methodology palmface-ultimate-plan palmface-deep-research" # every skill this release adds
+ONM="gu"
+ONM="${ONM}staf" # the owner's first name, assembled so this file does not hold it
+for s in $PORTED; do
+  D="$KIT/skills/$s"
+  check "$s: ships, and its SKILL.md frontmatter has name: $s and a description" \
+    '[ -f "$D/SKILL.md" ] && fm "$D/SKILL.md" | grep -qx "name: $s" && fm "$D/SKILL.md" | grep -qE "^description: .{40,}"' "$(head -4 "$D/SKILL.md" 2>&1 | cut -c1-120)"
+  check "$s: no absolute home path and no owner name in any file" \
+    '[ -d "$D" ] && ! grep -rIqi -e "/Users/" -e "/home/" -e "/var/folders/" -e "$ONM" "$D" && { [ -z "$REAL_HOME" ] || ! grep -rIqF "$REAL_HOME" "$D"; }' \
+    "$(grep -rIni -e "/Users/" -e "/home/" -e "/var/folders/" -e "$ONM" "$D" 2>&1 | head -3)"
+  check "$s: names no private research tool or agent (scout, grove, /kb, mycorrhiza, research-synthesizer, nonfiction-writer, client-research)" \
+    '[ -d "$D" ] && ! grep -rIqiE "scout|grove|(^|[^a-z0-9])/kb([^a-z0-9]|$)|mycorrhiza|research-synthesizer|nonfiction-writer|client-research" "$D"' \
+    "$(grep -rIniE "scout|grove|(^|[^a-z0-9])/kb([^a-z0-9]|$)|mycorrhiza|research-synthesizer|nonfiction-writer|client-research" "$D" 2>&1 | head -3)"
+done
+srconly=""
+for s in $PORTED; do
+  srconly="$srconly$(find "$KIT/skills/$s" \( -iname "eval*" -o -name "*.bak*" -o -name "__pycache__" \) 2> /dev/null)"
+done
+check "the skills added in v0.3 ship no eval folder, .bak file or __pycache__ from their sources" '[ -z "$srconly" ]' "$srconly"
+
+UP="$KIT/skills/palmface-ultimate-plan"
+check "palmface-ultimate-plan: says what leaves the machine with the cloud engine (the repository's code goes to Anthropic's cloud)" \
+  'grep -qx "## What leaves the machine" "$UP/SKILL.md" && grep -qiE "repository.s code go(es)? to Anthropic.s cloud" "$UP/SKILL.md"' \
+  "$(grep -niE "^## |repository.s code" "$UP/SKILL.md" 2>&1 | head -3)"
+check "palmface-ultimate-plan: the local /palmface-deep-plan is the default; the cloud runs only with --cloud and the user's yes" \
+  'fm "$UP/SKILL.md" | grep -q "local /palmface-deep-plan by default" && grep -qF "There is no auto-detection" "$UP/SKILL.md" && grep -qF "the user passed \`--cloud\`" "$UP/SKILL.md"' \
+  "$(fm "$UP/SKILL.md" 2>&1 | grep -E "^description" | cut -c1-160 | head -3; grep -nF "auto-detection" "$UP/SKILL.md" 2>&1 | head -3)"
+DR="$KIT/skills/palmface-deep-research"
+sat=$(grep -rhoE 'subagent_type: [A-Za-z_-]+' "$DR" 2> /dev/null)
+check "palmface-deep-research: every subagent type it names is general-purpose" \
+  '[ -n "$sat" ] && [ -z "$(printf "%s\n" "$sat" | grep -vx "subagent_type: general-purpose")" ]' \
+  "$(printf '%s\n' "$sat" | grep -vx 'subagent_type: general-purpose' | head -3)"
+check "palmface-deep-research: carries an honest cost line, and asks before 7 to 8 tracks" \
+  'fm "$DR/SKILL.md" | grep -q "costs real tokens" && grep -q "only after the user says yes" "$DR/SKILL.md"' \
+  "$(grep -nE "costs real tokens|only after the user says" "$DR/SKILL.md" 2>&1 | cut -c1-160 | head -3)"
 
 summary "smoke-skills"

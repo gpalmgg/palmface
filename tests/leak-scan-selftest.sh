@@ -7,10 +7,11 @@ set -u
 KIT=$(cd "$(dirname "$0")/.." && pwd -P)
 T=$(mktemp -d "${TMPDIR:-/tmp}/palmface-leak.XXXXXX")
 trap 'rm -rf "$T"' EXIT
-PASS=0; FAIL=0
+PASS=0; FAIL=0; SKIP=0
 
 ok()  { PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; [ -n "${2:-}" ] && printf '%s\n' "$2" | sed 's/^/        /'; }
+skip() { SKIP=$((SKIP + 1)); printf '  skip  %s\n' "$1"; }
 rep() { printf "%${2}s" "" | tr ' ' "$1"; }
 
 OUT=""; RC=0
@@ -94,9 +95,13 @@ scan; expect_rc "gitignored files are not scanned" 0
 echo "fine" > "sub/zorblax notes.txt"
 scan; expect_hit "file paths are scanned (spaces ok)" "sub/zorblax notes.txt:path: denylist#2"
 rm "sub/zorblax notes.txt"
-ln -s "/tmp/quuxcorp" sub/link
-scan; expect_hit "symlink targets are scanned" "sub/link:link: denylist#3"
-rm sub/link
+ln -s "/tmp/quuxcorp" sub/link 2>/dev/null
+if [ -L sub/link ]; then
+  scan; expect_hit "symlink targets are scanned" "sub/link:link: denylist#3"
+else
+  skip "symlink targets are scanned: ln -s made no symlink here (Git Bash without native symlinks copies or fails)"
+fi
+rm -rf sub/link
 printf 'abc\000\001\002quuxcorp-binary\000\003' > sub/blob.bin
 scan; expect_hit "binary files are scanned" "sub/blob.bin:bin"
 rm sub/blob.bin
@@ -158,5 +163,9 @@ rm scripts/leak-allow.local.txt
 scan --history nosuchref; expect_rc "unknown ref exits 2" 2
 
 echo
-echo "leak-scan selftest: $PASS passed, $FAIL failed"
+if [ "$SKIP" -gt 0 ]; then
+  echo "leak-scan selftest: $PASS passed, $FAIL failed, $SKIP skipped"
+else
+  echo "leak-scan selftest: $PASS passed, $FAIL failed"
+fi
 [ "$FAIL" -eq 0 ]

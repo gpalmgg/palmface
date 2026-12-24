@@ -96,7 +96,10 @@ mkdir -p "$H/.claude/palmface/state/cost-tracker" "$H/.claude/palmface/state/sta
 printf 'a ledger row\n' > "$H/.claude/palmface/state/cost-tracker/sessions.tsv"
 printf 'my notes\n' > "$H/.config/palmface/mine/notes with space.txt"
 printf '{}\n' > "$H/.claude/palmface/state/statusline/cache.json"
+mkdir -p "$H/.claude/palmface/state/heavy-lock"
+printf '1\tx\t-\ttrue\n' > "$H/.claude/palmface/state/heavy-lock/holder"
 out=$(uninst --dry-run)
+dry=$out
 check "uninstall --dry-run lists the files it would keep, and not the caches" \
   'printf "%s" "$out" | grep -qF "would keep     ~/.claude/palmface/state/cost-tracker/sessions.tsv" && printf "%s" "$out" | grep -qF "would keep     ~/.config/palmface/mine/notes with space.txt" && ! printf "%s" "$out" | grep -q "cache.json"' "$out"
 check "uninstall --dry-run lists only the 2 user-made files, no file install wrote" \
@@ -107,6 +110,8 @@ check "uninstall moves them to ~/.palmface-backup/uninstall-<ts>/kept/ instead o
   '[ $rc -eq 0 ] && [ "$(cat "$K/.claude/palmface/state/cost-tracker/sessions.tsv")" = "a ledger row" ] && [ "$(cat "$K/.config/palmface/mine/notes with space.txt")" = "my notes" ] && printf "%s" "$out" | grep -q "kept      1 file(s) made in ~/.claude/palmface/"' "$out"
 check "the caches and the kit folders are gone, and the backup stays (something was kept)" \
   '[ ! -e "$H/.claude/palmface" ] && [ ! -e "$H/.config/palmface" ] && [ ! -e "$K/.claude/palmface/state/statusline" ] && ls "$H/.palmface-backup"/manifest.uninstalled-*.tsv > /dev/null 2>&1' "$(find "$H/.palmface-backup" 2>&1 | head -40)"
+check "a heavy lock left behind is a cache: not listed, not kept, gone" \
+  '! printf "%s" "$dry" | grep -q heavy-lock && [ ! -e "$K/.claude/palmface/state/heavy-lock" ] && [ ! -e "$H/.claude/palmface/state/heavy-lock" ]' "$(printf "%s\n" "$dry" | grep heavy-lock) $(find "$K" -path '*heavy-lock*' 2>&1 | head -3)"
 S=$(snapshot "$H")
 check "everything else comes back exactly" '[ "$(printf "%s\n" "$S" | grep -v " \./\.palmface-backup")" = "$S0" ]' "$(snap_diff "$S0" "$(printf "%s\n" "$S" | grep -v " \./\.palmface-backup")")"
 rm_home "$H"
@@ -551,5 +556,394 @@ check "note lines (known and unknown) in the manifest: uninstall exits 0 and the
   '[ $rc -eq 0 ] && [ "$S" = "$S0" ]' "rc=$rc $out
 $(snap_diff "$S0" "$S")"
 rm_home "$H"
+
+echo "14b. layer selection: --cmux is in --all, the opt-in --rows (OPT_LAYERS) never is"
+mkdir -p "$FIX/rows" "$FIX/cmux"
+cp "$KIT"/tests/fixtures/layers/undo-demo/* "$FIX/rows/"
+printf 'cmux demo\n' > "$FIX/cmux/demo.txt"
+printf '# fixture cmux layer\ncopy\tdemo.txt\t.config/cmux-demo/demo.txt\n' > "$FIX/cmux/layer.tsv"
+H=$(new_home) || exit 2
+out=$(inst --all --dry-run); rc=$?
+check "OPT_LAYERS: --all --dry-run plans no line from the opt-in rows layer" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -qF "undo-demo" && ! printf "%s" "$out" | grep -qF "rows/post.sh"' "$out"
+check "--all plans the cmux layer, after the other layers' files" '[ "$(printf "%s\n" "$out" | grep "^would copy" | tail -n 1)" = "would copy  ~/.config/cmux-demo/demo.txt" ]' "$out"
+mkdir -p "$H/.config/palmface/cmux/bin"; : > "$H/.config/palmface/cmux/bin/palmface-rows"; chmod 755 "$H/.config/palmface/cmux/bin/palmface-rows" # the cmux layer is installed
+out=$(inst --rows --dry-run); rc=$?
+check "OPT_LAYERS: --rows alone plans only the rows layer" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "would copy  ~/.config/undo-demo/file.txt" && printf "%s" "$out" | grep -qF "would run  rows/post.sh" && ! printf "%s" "$out" | grep -qF -e "vibes.zsh" -e "cmux-demo" -e "CLAUDE.md"' "$out"
+out=$(inst --all --rows --dry-run); rc=$?
+check "OPT_LAYERS: --rows beside --all plans both" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "undo-demo/file.txt" && printf "%s" "$out" | grep -qF "vibes.zsh" && printf "%s" "$out" | grep -qF "cmux-demo"' "$out"
+out=$(inst --cmux --dry-run); rc=$?
+check "--cmux alone plans only the cmux layer" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "cmux-demo/demo.txt" && ! printf "%s" "$out" | grep -qF -e "vibes.zsh" -e "undo-demo" -e "CLAUDE.md"' "$out"
+out=$(inst --claude --dry-run); rc=$?
+check "--claude still plans its own layers only (not cmux, not rows)" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "CLAUDE.md" && ! printf "%s" "$out" | grep -qF -e "vibes.zsh" -e "cmux-demo" -e "undo-demo"' "$out"
+out=$(kit_run "$FIX" "$H" install.sh --help 2>&1)
+check "the usage text names --cmux, and --rows as opt-in (OPT_LAYERS)" 'printf "%s" "$out" | grep -qF -- "--cmux" && printf "%s" "$out" | grep -F -- "--rows" | grep -qF "opt-in"' "$out"
+rm_home "$H"
+
+echo "14c. the undo hook: a post script registers an undo script; uninstall runs its backup copy first"
+UNDO_DEMO_LOG=$(mktemp "$TMP_ROOT/palmface-undo-log.XXXXXX") || exit 2
+export UNDO_DEMO_LOG
+UCOPY=".palmface-backup/undo/rows/post.sh"
+hooks() { awk -F'\t' '$1 == "hook"' "$(MAN)"; }
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+: > "$UNDO_DEMO_LOG"
+out=$(inst --cmux --rows); rc=$?
+check "undo hook: install records 'hook undo' with the backup copy's path and the label" '[ $rc -eq 0 ] && [ "$(cat "$UNDO_DEMO_LOG")" = post ] && [ "$(hooks)" = "$(printf "hook\tundo\t%s\tcom.example.undo-demo" "$UCOPY")" ]' "$out
+$(cat "$(MAN)" 2>&1)"
+check "undo hook: the script is copied to ~/.palmface-backup/undo/<layer>/, mode 755" '[ -f "$H/$UCOPY" ] && cmp -s "$H/$UCOPY" "$FIX/rows/post.sh" && [ "$(stat -f %Lp "$H/$UCOPY")" = 755 ]' "$(ls -lR "$H/.palmface-backup" 2>&1)"
+out=$(inst --cmux --rows); rc=$?
+check "undo hook: a second install records the hook once" '[ $rc -eq 0 ] && [ "$(hooks | wc -l | tr -d " ")" = 1 ]' "$(hooks)"
+S1=$(snapshot "$H")
+: > "$UNDO_DEMO_LOG"
+out=$(uninst --dry-run); rc=$?
+S=$(snapshot "$H")
+check "undo hook: uninstall --dry-run prints 'would run <copy> --undo' and runs and writes nothing" '[ $rc -eq 0 ] && printf "%s" "$out" | grep "would run" | grep -qF "$UCOPY --undo" && [ ! -s "$UNDO_DEMO_LOG" ] && [ "$S" = "$S1" ]' "$out$(cat "$UNDO_DEMO_LOG")"
+: > "$UNDO_DEMO_LOG"
+out=$(printf 'a line on stdin\n' | uninst); rc=$?
+S=$(snapshot "$H")
+check "undo hook: uninstall runs the undo before the files are removed, with PALMFACE_UNDO=1 and stdin closed" '[ $rc -eq 0 ] && [ "$(cat "$UNDO_DEMO_LOG")" = "undo PALMFACE_UNDO=1 file=present stdin=closed" ]' "$out
+$(cat "$UNDO_DEMO_LOG")"
+check "undo hook: after uninstall the home equals the pre-install snapshot (undo/ removed too)" '[ "$S" = "$S0" ]' "$out
+$(snap_diff "$S0" "$S")"
+rm_home "$H"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+inst --cmux --rows > /dev/null
+: > "$UNDO_DEMO_LOG"
+mv "$FIX" "$FIX.away"
+out=$(kit_run "$H/.palmface-backup" "$H" uninstall.sh 2>&1); rc=$?
+mv "$FIX.away" "$FIX"
+S=$(snapshot "$H")
+check "undo hook: with the clone moved away, uninstall from ~/.palmface-backup still runs the registered undo" '[ $rc -eq 0 ] && [ "$(cat "$UNDO_DEMO_LOG")" = "undo PALMFACE_UNDO=1 file=present stdin=closed" ] && [ "$S" = "$S0" ]' "$out
+$(cat "$UNDO_DEMO_LOG")
+$(snap_diff "$S0" "$S")"
+rm_home "$H"
+H=$(new_home) || exit 2
+inst --cmux --rows > /dev/null
+rm -f "$H/$UCOPY"
+: > "$UNDO_DEMO_LOG"
+out=$(uninst); rc=$?
+check "undo hook: a missing undo script warns (naming it and the label) and the rest of uninstall completes" '[ $rc -eq 0 ] && printf "%s" "$out" | grep "warning" | grep -qF "$UCOPY" && printf "%s" "$out" | grep "warning" | grep -qF "com.example.undo-demo" && [ ! -e "$H/.config/undo-demo/file.txt" ] && [ ! -s "$UNDO_DEMO_LOG" ]' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+inst --cmux --rows > /dev/null
+awk -F'\t' '$1 != "hook"' "$(MAN)" > "$H/m.tmp" && mv "$H/m.tmp" "$(MAN)"
+: > "$UNDO_DEMO_LOG"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "undo hook: an old-format manifest without hook rows still uninstalls exactly, no undo runs" '[ $rc -eq 0 ] && [ ! -s "$UNDO_DEMO_LOG" ] && [ "$S" = "$S0" ]' "$out
+$(snap_diff "$S0" "$S")"
+rm_home "$H"
+H=$(new_home) || exit 2
+inst --cmux --rows > /dev/null
+printf '#!/bin/bash\necho planted >> "$UNDO_DEMO_LOG"\n' > "$H/planted.sh"
+rm -f "$H/$UCOPY"; ln -s "$H/planted.sh" "$H/$UCOPY"
+: > "$UNDO_DEMO_LOG"
+out=$(uninst); rc=$?
+check "undo hook: an undo copy that is a symlink is never run, with a warning" '[ ! -s "$UNDO_DEMO_LOG" ] && printf "%s" "$out" | grep "warning" | grep -qF "symlink" && [ ! -e "$H/.config/undo-demo/file.txt" ]' "$out
+$(cat "$UNDO_DEMO_LOG")"
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(UNDO_DEMO_REGISTER=rows/no-such-undo.sh inst --cmux --rows); rc=$?
+check "undo hook: a registered path that is not a file in the kit warns and records nothing" '[ $rc -eq 0 ] && printf "%s" "$out" | grep "warning" | grep -qF "rows/no-such-undo.sh" && [ -z "$(hooks)" ] && [ ! -e "$H/.palmface-backup/undo" ]' "$out
+$(hooks)"
+rm_home "$H"
+rm -f "$UNDO_DEMO_LOG"; unset UNDO_DEMO_LOG
+rm -rf "$FIX/rows" "$FIX/cmux"
+
+echo "15. jsonc: a fragment with comments spliced into a user's JSONC file, text-preserving, reversible"
+# The checks below read results through the helper too. /usr/bin/python3 is only an installer
+# stub until the Command Line Tools are there: never call it then (the installs skip the row).
+TPY=${PALMFACE_PYTHON:-/usr/bin/python3}
+if [ -z "${PALMFACE_PYTHON:-}" ] && ! xcode-select -p > /dev/null 2>&1; then
+  printf '  skip  jsonc: no Python 3 (the Command Line Tools are missing), section 15 not run\n'
+  summary "framework"; exit $?
+fi
+mkdir -p "$FIX/tools" "$FIX/statusline"
+cp "$KIT/tools/jsonc.py" "$FIX/tools/"
+cp "$KIT/tests/fixtures/layers/jsonc-demo/cmux.fragment.jsonc" "$FIX/extras/"
+SAMPLE="$KIT/tests/fixtures/cmux/cmux.sample.jsonc"
+D() { printf '%s' "$H/.config/demo/cmux.json"; }
+jlay() { printf '# fixture: jsonc\n%s\n' "$1" > "$FIX/extras/layer.tsv"; } # the layer.tsv body (TABs as \t in printf)
+JROW=$(printf 'jsonc\tcmux.fragment.jsonc\t.config/demo/cmux.json')
+jv() { "$TPY" -I -B "$KIT/tools/jsonc.py" strip "$1" | jq -e "$2" > /dev/null; } # file, jq test on its comment-free JSON
+add_user_key() { awk '{ print } /^\{$/ && !d { print "  \"myKey\": 7,"; d = 1 }' "$(D)" > "$H/j.tmp" && mv "$H/j.tmp" "$(D)"; }
+jlay "$JROW"
+
+echo "15a. jsonc into the user's file: comments kept, the user's scalar wins, a second install is a no-op"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+S0=$(snapshot "$H")
+out=$(inst --extras --dry-run); rc=$?
+S=$(snapshot "$H")
+check "jsonc --dry-run prints 'would jsonc' and writes nothing" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "would jsonc  ~/.config/demo/cmux.json" && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+out=$(inst --extras); rc=$?
+check "jsonc install exits 0 and reports a jsonc write" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "jsonc  ~/.config/demo/cmux.json"' "$out"
+check "jsonc install keeps the user's // and /* */ comments" 'grep -qF "demo.hello" "$(D)" && grep -qF "// I set this myself" "$(D)" && grep -qF "/* one action of my own */" "$(D)" && grep -qF "// my demo settings" "$(D)"' "$(cat "$(D)")"
+check "jsonc install: the user's scalar wins over the fragment's" 'jv "$(D)" ".sidebar.width == 300 and .sidebar.showBadge == true"' "$(cat "$(D)")"
+check "jsonc install adds the kit action and key, and keeps the user's action" 'jv "$(D)" ".actions[\"demo.hello\"].command == \"echo hello\" and .actions[\"user.mine\"].command == \"echo mine\" and .sidebar.showBadge == true"' "$(cat "$(D)")"
+check "jsonc install: the result is valid JSONC (the helper validates it)" 'grep -qF "demo.hello" "$(D)" && "$TPY" -I -B "$KIT/tools/jsonc.py" validate "$(D)"'
+check_manifest "$H"
+S1=$(snapshot "$H")
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc second install changes nothing (sha idempotent) and says already up to date" '[ $rc -eq 0 ] && [ "$S" = "$S1" ] && printf "%s" "$out" | grep -qF "already up to date" && printf "%s" "$out" | grep -qF "0 written"' "$out$(snap_diff "$S1" "$S")"
+check "jsonc install copies the helper next to the uninstaller" '[ -f "$H/.palmface-backup/jsonc.py" ] && cmp -s "$H/.palmface-backup/jsonc.py" "$KIT/tools/jsonc.py"'
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "jsonc untouched file is restored byte for byte, and snap_diff of the home is empty (no exclusions)" '[ $rc -eq 0 ] && [ "$S1" != "$S0" ] && cmp -s "$(D)" "$SAMPLE" && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+
+echo "15b. jsonc into an absent file: the fragment as is"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+out=$(inst --extras); rc=$?
+S1=$(snapshot "$H")
+check "jsonc into an absent dest writes the fragment verbatim, with its \$schema and its comment" '[ $rc -eq 0 ] && cmp -s "$(D)" "$FIX/extras/cmux.fragment.jsonc" && grep -qF "\"\$schema\"" "$(D)" && grep -qF "// demo fragment" "$(D)"' "$out$(cat "$(D)" 2>&1)"
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "jsonc created by the kit and untouched: uninstall leaves the home exactly as it was" '[ $rc -eq 0 ] && [ "$S1" != "$S0" ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+
+echo "15c. jsonc edited after install: the user's edit stays, only the kit's keys go"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+inst --extras > /dev/null
+add_user_key
+HAD=n; [ -f "$(MAN)" ] && HAD=y
+out=$(uninst); rc=$?
+check "jsonc edited after install: uninstall exits 0, keeps the user's new key, action, scalar and comments" '[ "$HAD" = y ] && [ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "cleaned" && jv "$(D)" ".myKey == 7 and .sidebar.width == 300 and (.actions | has(\"user.mine\"))" && grep -qF "// I set this myself" "$(D)"' "$out$(cat "$(D)" 2>&1)"
+check "jsonc edited after install: the kit's keys are gone from the file" 'grep -qF "myKey" "$(D)" && [ "$HAD" = y ] && ! grep -qF "demo.hello" "$(D)" && ! grep -qF "showBadge" "$(D)" && "$TPY" -I -B "$KIT/tools/jsonc.py" validate "$(D)"' "$(cat "$(D)")"
+rm_home "$H"
+H=$(new_home) || exit 2
+inst --extras > /dev/null
+add_user_key
+HAD=n; [ -f "$(MAN)" ] && HAD=y
+out=$(uninst); rc=$?
+check "jsonc created by the kit then edited: the user's key survives, the kit's keys do not" '[ "$HAD" = y ] && [ $rc -eq 0 ] && jv "$(D)" ".myKey == 7 and (has(\"actions\") | not) and (has(\"sidebar\") | not)"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+inst --extras > /dev/null
+add_user_key
+S1=$(snapshot "$H")
+out=$(uninst --dry-run); rc=$?
+S=$(snapshot "$H")
+check "jsonc uninstall --dry-run says 'would clean' and changes nothing" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "would clean    ~/.config/demo/cmux.json" && [ "$S" = "$S1" ]' "$out$(snap_diff "$S1" "$S")"
+cp "$(D)" "$H/edited.txt"
+out=$(PALMFACE_PYTHON=/nonexistent uninst); rc=$?
+check "jsonc uninstall without Python leaves the edited file as is and names its pre-install copy" '[ $rc -eq 0 ] && cmp -s "$(D)" "$H/edited.txt" && printf "%s" "$out" | grep -qF "could not be cleaned" && printf "%s" "$out" | grep -qF "its pre-install copy is ~/.palmface-backup/"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+inst --extras > /dev/null
+add_user_key
+cp "$(D)" "$H/edited.txt"
+rm -f "$H/.palmface-backup/jsonc.py"
+out=$(uninst); rc=$?
+check "jsonc uninstall with the helper copy missing leaves the edited file as is and warns" '[ $rc -eq 0 ] && cmp -s "$(D)" "$H/edited.txt" && printf "%s" "$out" | grep -qF "could not be cleaned"' "$out"
+rm_home "$H"
+
+echo "15d. jsonc refusals: a key outside the allow-list, a dest that is not JSONC, a symlinked dest"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+S0=$(snapshot "$H")
+printf '{ "sidebar": { "width": 1 }, "bogus": { "x": 1 } }\n' > "$FIX/extras/bad.jsonc"
+jlay "$(printf 'jsonc\tbad.jsonc\t.config/demo/cmux.json')"
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc fragment key outside the allow-list is refused, the key is named, nothing is written" '[ $rc -ne 0 ] && printf "%s" "$out" | grep -qF "bogus" && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+jlay "$JROW"
+rm_home "$H"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; printf '{ "actions": { "a": 1 ' > "$(D)"
+cp "$(D)" "$H/orig.txt"
+S0=$(snapshot "$H")
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc dest that is not valid JSONC is refused, naming ~/.config/demo/cmux.json" '[ $rc -ne 0 ] && printf "%s" "$out" | grep -qF "~/.config/demo/cmux.json"' "$out"
+check "jsonc dest that is not valid JSONC stays byte-identical and nothing else is written" '[ $rc -ne 0 ] && printf "%s" "$out" | grep -qF "valid" && cmp -s "$(D)" "$H/orig.txt" && [ "$S" = "$S0" ]' "$(snap_diff "$S0" "$S")"
+rm_home "$H"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$H/real.jsonc"; ln -s ../../real.jsonc "$(D)"
+S0=$(snapshot "$H")
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc symlinked dest is refused with a warning, never written through, and counted skipped" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "symlink" && [ -L "$(D)" ] && cmp -s "$H/real.jsonc" "$SAMPLE" && printf "%s" "$out" | grep -qF "1 skipped" && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+
+echo "15e. jsonc without Python: the row is skipped with one warning, everything else installs"
+printf 'plain\n' > "$FIX/extras/plain.txt"
+jlay "$(printf 'copy\tplain.txt\t.config/demo/plain.txt\n%s' "$JROW")"
+H=$(new_home) || exit 2
+out=$(PALMFACE_PYTHON=/nonexistent inst --extras); rc=$?
+check "jsonc with PALMFACE_PYTHON=/nonexistent: exit 0 and the other row installs" '[ $rc -eq 0 ] && [ -f "$H/.config/demo/plain.txt" ] && [ ! -e "$(D)" ]' "$out"
+check "jsonc without Python prints exactly one warning, about the jsonc row" '[ "$(printf "%s\n" "$out" | grep -c "warning")" -eq 1 ] && printf "%s\n" "$out" | grep "warning" | grep -qF "cmux.json"' "$out"
+check "jsonc without Python is counted in the summary as skipped" 'printf "%s" "$out" | grep -qF "1 written, 0 already up to date, 1 skipped"' "$out"
+check "jsonc without Python records nothing for the row" 'grep -qF "plain.txt" "$(MAN)" && ! grep -qF "cmux.json" "$(MAN)" && ! grep -q "^kit" "$(MAN)"' "$(cat "$(MAN)" 2>&1)"
+out=$(inst --extras); rc=$?
+check "jsonc installs on the next run once Python is back" '[ $rc -eq 0 ] && [ -f "$(D)" ]' "$out"
+rm_home "$H"
+jlay "$JROW"
+
+echo "15e2. PALMFACE_PYTHON as a bare name: found on PATH like the shell would run it; a refused value is named"
+BARE=palmface-test-python3
+PYBIN=$(mktemp -d "${TMPDIR:-/tmp}/palmface-pybin.XXXXXX") || exit 2
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$TPY" > "$PYBIN/$BARE"; chmod +x "$PYBIN/$BARE"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+out=$(PATH="$PYBIN:$PATH" PALMFACE_PYTHON=$BARE inst --extras); rc=$?
+check "jsonc with PALMFACE_PYTHON as a bare name on PATH: installs, no skip warning" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -qF "warning" && jv "$(D)" ".actions[\"demo.hello\"].command == \"echo hello\""' "$out"
+add_user_key
+out=$(PATH="$PYBIN:$PATH" PALMFACE_PYTHON=$BARE uninst); rc=$?
+check "jsonc uninstall with the same bare name cleans the edited file, no 'could not be cleaned'" '[ $rc -eq 0 ] && printf "%s" "$out" | grep -qF "cleaned" && ! printf "%s" "$out" | grep -qF "could not be cleaned" && jv "$(D)" ".myKey == 7" && ! grep -qF "demo.hello" "$(D)"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+rm -rf "$PYBIN"
+printf 'plain\n' > "$FIX/extras/plain.txt"
+jlay "$(printf 'copy\tplain.txt\t.config/demo/plain.txt\n%s' "$JROW")"
+H=$(new_home) || exit 2
+out=$(PALMFACE_PYTHON=no-such-python-palmface inst --extras); rc=$?
+check "jsonc with a bare PALMFACE_PYTHON that does not exist: exit 0, the other row installs, the jsonc row does not" '[ $rc -eq 0 ] && [ -f "$H/.config/demo/plain.txt" ] && [ ! -e "$(D)" ]' "$out"
+check "jsonc with a missing bare PALMFACE_PYTHON: one warning that names the refused value" '[ "$(printf "%s\n" "$out" | grep -c "warning")" -eq 1 ] && printf "%s\n" "$out" | grep "warning" | grep -qF "PALMFACE_PYTHON=no-such-python-palmface" && printf "%s" "$out" | grep -qF "1 skipped"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(PALMFACE_PYTHON=/nonexistent inst --extras); rc=$?
+check "jsonc with PALMFACE_PYTHON=/nonexistent: the warning names the refused value" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep "warning" | grep -qF "PALMFACE_PYTHON=/nonexistent"' "$out"
+rm_home "$H"
+jlay "$JROW"
+
+echo "15e3. PALMFACE_PYTHON: a bare name is looked up on the PATH install was started with; a value that is not Python is refused"
+# The user's own python3 (a wrapper that logs each call) first on the caller's PATH. No Command
+# Line Tools is simulated with an exported xcode-select function, inside a subshell only.
+PYBIN=$(mktemp -d "${TMPDIR:-/tmp}/palmface-pybin.XXXXXX") || exit 2
+PYLOG="$PYBIN/calls.log"
+printf '#!/bin/sh\necho call >> "%s"\nexec "%s" "$@"\n' "$PYLOG" "$TPY" > "$PYBIN/python3"; chmod +x "$PYBIN/python3"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+out=$(PATH="$PYBIN:$PATH" PALMFACE_PYTHON=python3 inst --extras); rc=$?
+check "jsonc with PALMFACE_PYTHON=python3: the python3 first on the caller's PATH runs, not /usr/bin/python3" '[ $rc -eq 0 ] && [ -s "$PYLOG" ] && jv "$(D)" ".actions[\"demo.hello\"].command == \"echo hello\""' "$out"
+rm_home "$H"; rm -f "$PYLOG"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+# shellcheck disable=SC2329  # the exported xcode-select function is called by install.sh
+out=$(xcode-select() { return 1; }; export -f xcode-select; PATH="$PYBIN:$PATH" PALMFACE_PYTHON=python3 inst --extras); rc=$?
+check "jsonc with no Command Line Tools and PALMFACE_PYTHON=python3 naming the user's own python3: installs, no warning" '[ $rc -eq 0 ] && ! printf "%s" "$out" | grep -qF "warning" && [ -s "$PYLOG" ] && jv "$(D)" ".actions[\"demo.hello\"].command == \"echo hello\""' "$out"
+rm_home "$H"; rm -f "$PYLOG"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+# shellcheck disable=SC2329  # the exported xcode-select function is called by install.sh
+out=$(xcode-select() { return 1; }; export -f xcode-select; PATH="/usr/bin:$PATH" PALMFACE_PYTHON=python3 inst --extras); rc=$?
+check "jsonc with no Command Line Tools and python3 resolving to /usr/bin/python3: skipped, the warning names that path and the missing Command Line Tools" '[ $rc -eq 0 ] && cmp -s "$(D)" "$SAMPLE" && printf "%s\n" "$out" | grep "warning" | grep -qF "/usr/bin/python3" && printf "%s\n" "$out" | grep "warning" | grep -qF "Command Line Tools"' "$out"
+rm_home "$H"
+for v in true echo; do
+  H=$(new_home) || exit 2
+  mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+  out=$(PALMFACE_PYTHON=$v inst --extras); rc=$?
+  check "jsonc with PALMFACE_PYTHON=$v (exits 0 but is not Python): refused with the warning, the user's file is unchanged" '[ $rc -eq 0 ] && cmp -s "$(D)" "$SAMPLE" && printf "%s" "$out" | grep -qF "1 skipped" && printf "%s\n" "$out" | grep "warning" | grep -qF "PALMFACE_PYTHON=$v"' "$out$(cat "$(D)" 2>&1)"
+  rm_home "$H"
+done
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+inst --extras > /dev/null
+add_user_key
+cp "$(D)" "$PYBIN/before.json"
+out=$(PALMFACE_PYTHON=true uninst); rc=$?
+check "jsonc uninstall with PALMFACE_PYTHON=true after an edit: the file is left as it was (never emptied) and the line says so" 'cmp -s "$(D)" "$PYBIN/before.json" && printf "%s" "$out" | grep -qF "could not be cleaned"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+rm -rf "$PYBIN"
+
+echo "15f. jsonc: two layers writing one dest, then the clone goes away"
+printf 'jsonc\tsecond.jsonc\t.config/demo/cmux.json\n' > "$FIX/statusline/layer.tsv"
+printf '{ "actions": { "demo.second": { "type": "command", "command": "echo two" } } }\n' > "$FIX/statusline/second.jsonc"
+cp "$FIX/terminal/layer.tsv" "$FIX/terminal.tsv.keep"; cp "$FIX/claude/layer.tsv" "$FIX/claude.tsv.keep"
+: > "$FIX/terminal/layer.tsv"; : > "$FIX/claude/layer.tsv"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+out=$(inst --all); rc=$?
+check "jsonc two layers on one dest: both fragments are spliced" '[ $rc -eq 0 ] && jv "$(D)" ".actions | has(\"demo.hello\") and has(\"demo.second\") and has(\"user.mine\")" && grep -qF "// I set this myself" "$(D)"' "$out$(cat "$(D)" 2>&1)"
+check "jsonc two layers on one dest: the manifest keeps both fragments" '[ "$(awk -F"\t" "\$1 == \"kit\" && \$2 == \".config/demo/cmux.json\"" "$(MAN)" | wc -l | tr -d " ")" -eq 2 ]' "$(cat "$(MAN)")"
+add_user_key
+mv "$FIX" "$FIX.away"
+out=$(kit_run "$H/.palmface-backup" "$H" uninstall.sh 2>&1); rc=$?
+mv "$FIX.away" "$FIX"
+check "jsonc uninstall from ~/.palmface-backup with the kit folder moved away: both fragments removed, the edit stays" '[ $rc -eq 0 ] && jv "$(D)" ".myKey == 7 and (.actions | has(\"user.mine\") and (has(\"demo.hello\") | not) and (has(\"demo.second\") | not)) and .sidebar.width == 300 and (.sidebar | has(\"showBadge\") | not)" && "$TPY" -I -B "$KIT/tools/jsonc.py" validate "$(D)"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+inst --all > /dev/null
+S1=$(snapshot "$H")
+out=$(uninst); rc=$?
+S=$(snapshot "$H")
+check "jsonc two layers into an absent dest, untouched: uninstall restores the home exactly" '[ $rc -eq 0 ] && [ "$S1" != "$S0" ] && [ "$S" = "$S0" ]' "$out$(snap_diff "$S0" "$S")"
+rm_home "$H"
+cp "$FIX/terminal.tsv.keep" "$FIX/terminal/layer.tsv"; cp "$FIX/claude.tsv.keep" "$FIX/claude/layer.tsv"
+rm -f "$FIX/terminal.tsv.keep" "$FIX/claude.tsv.keep" "$FIX/statusline/layer.tsv" "$FIX/statusline/second.jsonc"
+
+echo "15g. jsonc with drop-if and older-key (a fragment with comments is read as plain JSON first)"
+jlay "$(printf 'jsonc\tcmux.fragment.jsonc\t.config/demo/cmux.json\tdrop-if:FIXTURE_DROP=off:sidebar')"
+H=$(new_home) || exit 2
+out=$(FIXTURE_DROP=off inst --extras); rc=$?
+check "jsonc drop-if applied when the variable matches: the key is left out, the rest merged" '[ $rc -eq 0 ] && jv "$(D)" "has(\"sidebar\") | not" && jv "$(D)" ".actions | has(\"demo.hello\")"' "$out$(cat "$(D)" 2>&1)"
+FR=$(awk -F'\t' '$1 == "kit" && $2 == ".config/demo/cmux.json" { print $3 }' "$(MAN)")
+check "jsonc drop-if: the fragment kept for uninstall is what was merged" '[ -n "$FR" ] && jv "$H/.palmface-backup/$FR" "has(\"sidebar\") | not"' "$FR"
+uninst > /dev/null
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(inst --extras); rc=$?
+check "jsonc drop-if not applied when the variable is unset: every key merged" '[ $rc -eq 0 ] && jv "$(D)" ".sidebar.width == 240"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+jlay "$(printf 'jsonc\tcmux.fragment.jsonc\t.config/demo/cmux.json\tolder-key:actions:sidebar')"
+H=$(new_home) || exit 2
+mkdir -p "$H/.config/demo"; cp "$SAMPLE" "$(D)"
+out=$(inst --extras); rc=$?
+check "jsonc older-key reads the user's JSONC original: NEW (sidebar) is left out when OLD (actions) is there and NEW lacks a kit key" '[ $rc -eq 0 ] && jv "$(D)" ".sidebar | has(\"showBadge\") | not" && jv "$(D)" ".actions | has(\"demo.hello\")"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+H=$(new_home) || exit 2
+out=$(inst --extras); rc=$?
+check "jsonc older-key not applied when the file had no OLD: every key merged" '[ $rc -eq 0 ] && jv "$(D)" ".sidebar.showBadge == true"' "$out$(cat "$(D)" 2>&1)"
+rm_home "$H"
+
+echo "15h. jsonc and json on one dest, and bad jsonc lines"
+H=$(new_home) || exit 2
+S0=$(snapshot "$H")
+printf '{"sidebar":{"width":1}}\n' > "$FIX/extras/plain.json"
+jlay "$(printf 'jsonc\tcmux.fragment.jsonc\t.config/demo/cmux.json\njson\tplain.json\t.config/demo/cmux.json')"
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc and json rows on one dest are refused (jq cannot read comments), nothing is written" '[ $rc -ne 0 ] && printf "%s" "$out" | grep -qF "cmux.json" && printf "%s" "$out" | grep -qiF "jsonc" && [ "$S" = "$S0" ]' "$out"
+jlay "$(printf 'jsonc\tcmux.fragment.jsonc\t.config/demo/cmux.json\ncopy\tplain.txt\t.config/demo/cmux.json')"
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc and copy rows on one dest are refused, nothing is written" '[ $rc -ne 0 ] && printf "%s" "$out" | grep -qF "two entries write" && [ "$S" = "$S0" ]' "$out"
+printf '// only a comment\n' > "$FIX/extras/empty.jsonc"
+jlay "$(printf 'jsonc\tempty.jsonc\t.config/demo/cmux.json')"
+out=$(inst --extras); rc=$?
+S=$(snapshot "$H")
+check "jsonc fragment that is not an object is refused at plan time, nothing is written" '[ $rc -ne 0 ] && printf "%s" "$out" | grep -qF "extras/layer.tsv:2" && printf "%s" "$out" | grep -qiF "object" && [ "$S" = "$S0" ]' "$out"
+rm_home "$H"
+printf '# empty\n' > "$FIX/extras/layer.tsv"
+
+echo "16. closing line: the file count is singular for exactly one"
+printf 'one\n' > "$FIX/extras/one.txt"; printf 'two\n' > "$FIX/extras/two.txt"
+printf '# fixture: one file\ncopy\tone.txt\t.config/one/one.txt\n' > "$FIX/extras/layer.tsv"
+H=$(new_home) || exit 2
+inst --extras > /dev/null
+out=$(uninst); rc=$?
+check "uninstall of one file says '1 file put back; your home is as it was' (not '1 files')" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -qxF "uninstalled: 1 file put back; your home is as it was before Palmface"' "$out"
+rm_home "$H"
+H=$(new_home) || exit 2
+inst --extras > /dev/null
+out=$(uninst --keep-backups); rc=$?
+check "uninstall of one file with backups kept says '1 file put back. Backups'" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -qxF "uninstalled: 1 file put back. Backups and anything kept are in ~/.palmface-backup/"' "$out"
+rm_home "$H"
+printf '# fixture: two files\ncopy\tone.txt\t.config/one/one.txt\ncopy\ttwo.txt\t.config/one/two.txt\n' > "$FIX/extras/layer.tsv"
+H=$(new_home) || exit 2
+inst --extras > /dev/null
+out=$(uninst); rc=$?
+check "uninstall of two files still says '2 files put back'" '[ $rc -eq 0 ] && printf "%s\n" "$out" | grep -qxF "uninstalled: 2 files put back; your home is as it was before Palmface"' "$out"
+rm_home "$H"
+printf '# empty\n' > "$FIX/extras/layer.tsv"
 
 summary "framework"

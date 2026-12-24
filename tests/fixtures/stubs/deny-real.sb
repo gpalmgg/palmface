@@ -1,0 +1,22 @@
+;; Sandbox profile for sealed_cmux: everything is allowed except executing the real cmux app,
+;; launchctl, osascript and any claude outside the stub dir, so a stub that falls through fails
+;; loudly. Used as: sandbox-exec -f deny-real.sb -D HOME_REAL=<real home> -D STUB_DIR=<stub dir> cmd
+;; SBPL cannot expand "~": paths under the home are built from the HOME_REAL parameter.
+;; Exec denial applies to the resolved path, so a symlinked claude is caught by its install dir.
+(version 1)
+(allow default)
+(deny process-exec
+  (subpath "/Applications/cmux.app")
+  (subpath (string-append (param "HOME_REAL") "/Applications/cmux.app"))
+  (literal "/bin/launchctl")
+  (literal "/usr/bin/osascript")
+  (require-all
+    (regex #"/claude$")
+    (require-not (subpath (param "STUB_DIR"))))
+  (subpath (string-append (param "HOME_REAL") "/.local/share/claude"))
+  (literal (string-append (param "HOME_REAL") "/.local/bin/claude"))
+  (subpath (string-append (param "HOME_REAL") "/.claude/local"))
+  (literal "/opt/homebrew/bin/claude")
+  (literal "/usr/local/bin/claude")
+  (subpath "/opt/homebrew/lib/node_modules/@anthropic-ai")
+  (subpath "/usr/local/lib/node_modules/@anthropic-ai"))

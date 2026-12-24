@@ -1,0 +1,4 @@
+{"type":"user","sessionId":"golden-0001","message":{"role":"user","content":"Plan the garden shed: list the parts and a rough order."}}
+{"type":"assistant","sessionId":"golden-0001","message":{"model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"Here is a first list: floor frame, walls, roof, door. I will start with the floor frame."}],"usage":{"input_tokens":1800,"output_tokens":420,"cache_read_input_tokens":96000,"cache_creation_input_tokens":2400}}}
+{"type":"user","sessionId":"golden-0001","message":{"role":"user","content":"Good. What do you think, is the order right?"}}
+{"type":"assistant","sessionId":"golden-0001","message":{"model":"claude-sonnet-4-5","role":"assistant","content":[{"type":"text","text":"You're absolutely right, great question! I assumed the roof comes last; I have not checked the drawings."}],"usage":{"input_tokens":2100,"output_tokens":380,"cache_read_input_tokens":151000,"cache_creation_input_tokens":1200}}}

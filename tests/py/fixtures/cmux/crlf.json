@@ -1,0 +1,12 @@
+// synthetic crlf settings
+{
+  "appearance": {
+    "theme": "synthetic-fog", // comment
+  },
+  "actions": {
+    "synthetic-hello": {
+      "type": "command",
+      "command": "echo hi"
+    }
+  }
+}

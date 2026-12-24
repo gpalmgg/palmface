@@ -5,7 +5,8 @@ Small scripts Claude Code runs at fixed moments. Each one backs a section of Pal
 
 They live in `~/.claude/palmface/hooks/` and are registered in `~/.claude/settings.json` as
 `/bin/bash "$HOME/.claude/palmface/hooks/<name>.sh"`. They need nothing beyond stock macOS
-(bash, `plutil`, awk, grep): no python, jq or node. Every one exits 0 when something goes
+(bash, `plutil`, awk, grep): no python, jq or node. The one exception is the session namer
+(below), which needs the Command Line Tools' `python3`. Every one exits 0 when something goes
 wrong, so a broken hook never stops your session.
 
 ## The list
@@ -21,6 +22,8 @@ wrong, so a broken hook never stops your session.
 | `context-size.sh` | each prompt | when the context passes 150K, 250K and 400K tokens, asks Claude (once each) to tell you and offer a handoff file | no | `PALMFACE_CONTEXT=off`; first threshold `PALMFACE_CONTEXT_NUDGE` |
 | `context-guardian.sh` | before a compaction · right after | saves a snapshot of the session (last request, files edited, git state, plan files), then hands it back to Claude | no | `PALMFACE_GUARDIAN=off` |
 | `cost-tracker.sh` | turn ends | keeps a token ledger per session and model; `cost-tracker.sh report` reads it | no | `PALMFACE_COST=off` |
+| `session-namer/hook.sh` (cmux layer) | each prompt, until the session has a name | names a new session from its first prompt: the one hook that uses the network (see "The session namer") | no | `PALMFACE_NAMER=off` |
+| `session-namer/applier.sh` (cmux layer) | each prompt · session start | hands that name to Claude Code as the session title, never over a title you gave it | no | `PALMFACE_NAMER=off` |
 
 `PALMFACE_HOOKS=off` turns every one of them off at once. (It doesn't touch the statusline. To
 remove that, delete `statusLine` from `~/.claude/settings.json`.)
@@ -34,6 +37,43 @@ Put it in the `env` block of `~/.claude/settings.json`, which every session read
 ```
 
 or export it in the shell you start `claude` from.
+
+## The session namer
+
+The cmux layer adds two hooks that give each new interactive session a short name, such as
+`🦉 cmux setup`, so you can find it again in the session list. It is on by default, and it is
+the one Palmface hook that uses the network. Every other hook stays off it.
+
+- **What is sent:** the first prompt of the session, at most 1500 characters (a prompt under
+  three words waits for the next one). Nothing else from the session.
+- **To whom:** to Anthropic, through your own Claude Code login: `claude -p` with the small
+  `haiku` model, no tools, no hooks, nothing saved as a session. The call keeps Claude Code's
+  environment apart from the `CLAUDE_CODE_*` and `CMUX_*` variables, so `ANTHROPIC_*` variables are
+  followed: with a gateway or proxy set in `ANTHROPIC_BASE_URL`, the first prompt goes to that
+  gateway, and an `ANTHROPIC_API_KEY` is used as it is. A Bedrock or Vertex setup
+  (`CLAUDE_CODE_USE_BEDROCK`, `CLAUDE_CODE_USE_VERTEX`) is not followed, nor a login held only in
+  `CLAUDE_CODE_OAUTH_TOKEN`: with one of those and no Anthropic login the call fails, and the
+  session stays unnamed. Nothing goes to any other party than Anthropic, or the gateway you set
+  with `ANTHROPIC_BASE_URL`.
+- **When:** on a new session's first prompt, in the background (it never slows a reply). If
+  naming fails it tries again on the next prompts, at most 3 tries per session. It stays out of
+  headless and chain runs by checking for them: a `claude -p` parent process, the markers
+  `PALMFACE_AUTOPILOT` (any value but `off`), `AUTONOMOUS`, and `CLAUDE_CODE_SESSION_ATTENDED=0`
+  (which Claude Code sets for unattended runs in the versions that set it). A run started some
+  other way without those markers is not recognised. A session that already has a title (one
+  you gave it with `/rename`, a chain's) is never renamed.
+- **What it costs:** usually one small call per new session, from your own Claude usage, or from
+  the API key you set. If the reply breaks the name rules it asks once more, so a try is at most 2
+  calls; a session gets at most 3 tries, so at most 6 calls. Once its tries are used up, the
+  session stays unnamed.
+- **Off:** `PALMFACE_NAMER=off` given to `install.sh` registers nothing. At run time the hooks
+  read `PALMFACE_NAMER=off` (or `PALMFACE_HOOKS=off`) from Claude Code's environment, so set
+  it in the `env` block of `~/.claude/settings.json` or `export` it in your shell's rc file;
+  setting it only for the install command does not switch off hooks already registered.
+- **Needs:** the Command Line Tools' `python3`. Without it the namer stays quiet; it never runs
+  `/usr/bin/python3`, which on a Mac without the tools opens an installer dialog.
+- **Test seams:** `SESSION_NAMER_PYTHON` and `SESSION_NAMER_CLAUDE_BIN` choose the python and
+  the `claude` it runs, for the kit's tests. Leave them unset.
 
 ## How "blocks once" works
 
@@ -70,12 +110,14 @@ They also stay quiet for a turn in which Claude already used `AskUserQuestion`.
 | context-size | the session transcript | `~/.claude/palmface/state/context-size/` (one number per session) |
 | context-guardian | the session transcript, git | `~/.claude/palmface/state/context-guardian/<session>.md` (key-shaped strings in the last request masked; lists only files this session wrote) |
 | cost-tracker | the session transcript and its subagents' transcripts | `~/.claude/palmface/state/cost-tracker/sessions.tsv` |
+| session-namer | the hook's JSON, the session transcript's first lines | one title line appended to the transcript (the line `/rename` writes); `~/.claude/palmface/state/session-names/` (a name and a marker per session) |
 
-The transcript is the file Claude Code itself names in each hook's input. It is only read.
+The transcript is the file Claude Code itself names in each hook's input. It is only read,
+except that the namer appends its one title line.
 The hooks write with `umask 077`: state folders are 0700 and files 0600, readable by you alone.
 When you uninstall Palmface, the cost ledger, chain logs and anything else made under
 `~/.claude/palmface/` after install are moved to `~/.palmface-backup/uninstall-<ts>/kept/`; the
-statusline caches and the guardian's snapshots are removed.
+statusline caches, the guardian's snapshots and the namer's names are removed.
 Old state is swept as it goes (a day for closing-drip, a week for context-size and the
 guardian). The cost ledger is a ledger: it keeps one row per session and model until you delete
 it.

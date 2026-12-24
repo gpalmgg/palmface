@@ -1,7 +1,7 @@
 #!/bin/bash
 # shellcheck disable=SC2016,SC2034,SC2088  # check() conditions are eval'd later; descriptions name ~ paths
 # integration.sh: the README's own steps, run exactly as written, by a stranger who cloned the
-# published tree (this tree minus docs/plans/ and REVIEW.md), in throwaway fake homes. Then
+# published tree (this tree minus docs/plans/, REVIEW.md and .github/), in throwaway fake homes. Then
 # checks that the README, the notices and the code agree with each other. Never touches the
 # real home (see tests/lib.sh) and never uses the network.
 #
@@ -31,8 +31,11 @@ skip() { printf '  skip  %s\n' "$1"; }
 [ -n "$SBX" ] || skip "sandbox-exec not found: writes are checked by snapshot only, and offline is simulated"
 
 # The published tree, as a stranger's clone would have it.
-(cd "$KIT" && git ls-files -co --exclude-standard | grep -vE '^(docs/plans/|REVIEW\.md$)' |
-  while IFS= read -r f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\n' "$f"; fi; done) > "$WORK/public.list"
+published_list() { # dir: what a stranger's clone of dir holds (tracked + untracked-not-ignored, minus docs/plans/, REVIEW.md and .github/)
+  (cd "$1" && git ls-files -co --exclude-standard | grep -vE '^(docs/plans/|REVIEW\.md$|\.github/)' |
+    while IFS= read -r f; do if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\n' "$f"; fi; done)
+}
+published_list "$KIT" > "$WORK/public.list"
 tar -cf "$WORK/public.tar" -C "$KIT" -T "$WORK/public.list" 2> /dev/null || die "cannot pack the published tree"
 
 # Stubs. git clone <url> <dir> unpacks the published tree into <dir>; any other git is the real one.
@@ -43,6 +46,7 @@ printf '#!/bin/bash\nprintf "cwd=%%s args=%%s\\n" "$PWD" "$*" >> "%s/brew.log"\n
 chmod 755 "$STUB"/*
 
 sealed() { # fake home, command...: a clean env with HOME=<fake>; writes only to the home and $WORK; no network
+  # (PALMFACE_APP_DIRS: the cmux post looks for cmux.app in the fake home only, never in the real /Applications)
   local h=$1
   shift
   guard_home "$h"
@@ -51,9 +55,9 @@ sealed() { # fake home, command...: a clean env with HOME=<fake>; writes only to
       (deny network-outbound (remote ip))
       (deny file-write* (require-not (require-any (subpath \"$h\") (subpath \"$WORK\")
         (literal \"/dev/null\") (literal \"/dev/tty\") (regex #\"^/dev/fd/\"))))" \
-      env -i HOME="$h" TERM=xterm-256color STARSHIP_CACHE="$WORK/starship-cache" "$@"
+      env -i HOME="$h" TERM=xterm-256color STARSHIP_CACHE="$WORK/starship-cache" PALMFACE_APP_DIRS="$h/Applications" "$@"
   else
-    env -i HOME="$h" TERM=xterm-256color STARSHIP_CACHE="$WORK/starship-cache" PALMFACE_GIT_BASE="file://$WORK/offline" "$@"
+    env -i HOME="$h" TERM=xterm-256color STARSHIP_CACHE="$WORK/starship-cache" PALMFACE_GIT_BASE="file://$WORK/offline" PALMFACE_APP_DIRS="$h/Applications" "$@"
   fi
 }
 
@@ -206,7 +210,7 @@ check "no README shell block holds a # (pasted into zsh, it would be an argument
 DOCS='^(README\.md|REVIEW\.md|SECURITY\.md|THIRD-PARTY-NOTICES\.md|docs/|tests/)'
 code_files() { grep -vE "$DOCS" "$WORK/public.list" | sed "s|^|$KIT/|"; }
 code_sw=$(code_files | tr '\n' '\0' | xargs -0 grep -ohE 'PALMFACE_[A-Z_]+' 2> /dev/null | sort -u |
-  grep -vxE 'PALMFACE_(HOME|LAYER_DIR|KIT_DIR|GREETED|SHELL_CHECKED)') # the installer's post-script env, and internal flags
+  grep -vxE 'PALMFACE_(HOME|LAYER_DIR|KIT_DIR|UNDO_FILE|UNDO|SKIPPED|GREETED|SHELL_CHECKED)') # the installer's post-script and undo-hook env, and internal flags
 doc_sw=$(grep -oE 'PALMFACE_[A-Z_]+' "$README" | sort -u)
 check "every switch the code reads is in the README" '[ -z "$(comm -23 <(echo "$code_sw") <(echo "$doc_sw"))" ]' \
   "undocumented: $(comm -23 <(echo "$code_sw") <(echo "$doc_sw") | tr '\n' ' ')"
@@ -225,7 +229,7 @@ check "the README's palmface-local table is exactly the files the kit reads ther
   "$(diff <(echo "$used") <(echo "$own"))"
 
 broken=""
-for doc in README.md THIRD-PARTY-NOTICES.md docs/plugins.md docs/contracts.md; do
+for doc in README.md THIRD-PARTY-NOTICES.md docs/plugins.md docs/contracts.md SECURITY.md CHANGELOG.md; do
   while IFS= read -r target; do
     rel=$(dirname "$doc")/$target
     rel=${rel#./}
@@ -236,6 +240,13 @@ check "every relative link in the public docs points at a published file" '[ -z 
 private=$(grep -vxF .gitignore "$WORK/public.list" | sed "s|^|$KIT/|" | tr '\n' '\0' |
   xargs -0 grep -lE 'docs/plans/[k]it|[.]handoff/' 2> /dev/null | sed "s|^$KIT/||")
 check "no published file points at the private plan folder or the local handoff folder" '[ -z "$private" ]' "$private"
+PUBC="$WORK/pubcheck"
+mkdir -p "$PUBC/tests" "$PUBC/docs/plans" "$PUBC/.github/workflows"
+git init -q "$PUBC"
+for f in README.md tests/a.sh REVIEW.md docs/plans/p.md .github/workflows/x.yml; do echo x > "$PUBC/$f"; done
+pubgot=$(published_list "$PUBC")
+check "the published list leaves out .github/, docs/plans/ and REVIEW.md (temp repo with all three)" \
+  'grep -qxF README.md <<< "$pubgot" && grep -qxF tests/a.sh <<< "$pubgot" && ! grep -qE "^(\.github/|REVIEW\.md$|docs/plans/)" <<< "$pubgot"' "$pubgot"
 
 nomiss=""
 for f in "$KIT"/extras/ghostty/shaders/*.glsl; do grep -qF "${f##*/}" "$NOTICES" || nomiss="$nomiss ${f##*/}"; done
@@ -247,6 +258,52 @@ for lic in statusline/LICENSE extras/ghostty/shaders/LICENSE-cursor-shaders; do
   while IFS= read -r c; do grep -qF "$c" "$NOTICES" || nomiss="$nomiss [$c]"; done < <(grep -oE '^Copyright \([cC]\) [0-9]{4} [^(]*[^ (]' "$KIT/$lic" | grep -v Palmface)
 done
 check "the notices name every shader, every tmux plugin and each vendored copyright line" '[ -z "$nomiss" ]' "missing:$nomiss"
+
+# v0.3 docs ties (c14): the README, the CHANGELOG and the notices name what this release ships.
+for w in --cmux --rows PALMFACE_NAMER palmface-pick 'palmface-rows doctor' com.palmface.agent-rows CHAIN_MAX_LIVE; do
+  check "the README names $w" 'grep -qF -- "$w" "$README"'
+done
+kit_flags=$(sed -n 's/^ *\(--[a-z]*\)) want=.*/\1/p' "$KIT/install.sh" | sort)
+doc_flags=$(awk '/^## Install/{on=1} on && /^## First session/{exit} on' "$README" | sed -n 's/^| `\(--[a-z]*\)` |.*/\1/p' |
+  grep -vxE -- '--dry-run|--no-post' | sort)
+check "the README's flags table names exactly the layer flags install.sh takes" '[ -n "$kit_flags" ] && [ "$kit_flags" = "$doc_flags" ]' \
+  "$(diff <(echo "$kit_flags") <(echo "$doc_flags"))"
+check "the README's --rows row and install.sh agree: rows is opt-in, never part of --all" \
+  'grep -qE "^OPT_LAYERS=\"rows\"" "$KIT/install.sh" && ! grep -E "^ALL_LAYERS=" "$KIT/install.sh" | grep -qw rows &&
+   grep -E "^\| \`--rows\` \|" "$README" | grep -q "never part of \`--all\`"' "$(grep -E '^\| `--(rows|all)` \|' "$README")"
+step1=$(awk '/^### 1\. /{print; exit}' "$README")
+check "README step 1 is cmux, with Ghostty as the macOS 13 fallback" \
+  'printf "%s" "$step1" | grep -q cmux && printf "%s" "$step1" | grep -q Ghostty' "$step1"
+nowork=$(awk '/^## Install/{on=1; next} on && /^## /{exit} on && /^### [0-9]\./{if (h && !w) print h; h=$0; w=0} on && /It worked if:/{w=1} END{if (h && !w) print h}' "$README")
+check "every numbered install step in the README has an It worked if check" \
+  '[ -z "$nowork" ] && [ "$(grep -c "^### [0-9]\. " "$README")" -ge 5 ]' "$nowork"
+check "the README's title lines hold no emoji (plain ASCII)" '! head -3 "$README" | LC_ALL=C grep -q "[^ -~]"' "$(head -3 "$README")"
+sw=$(awk '/^## Switches/{print NR; exit}' "$README"); lw=$(awk '/^## What each layer writes/{print NR; exit}' "$README")
+check "## Switches comes before ## What each layer writes" '[ -n "$sw" ] && [ -n "$lw" ] && [ "$sw" -lt "$lw" ]' "Switches:$sw layers:$lw"
+tested=$(sed -n 's/^tested=//p' "$KIT/cmux/post/cmux-check.sh")
+check "the README's tested cmux version is the one the cmux post note checks against ($tested)" \
+  '[ -n "$tested" ] && grep -qF "tested with cmux $tested" "$README"' "$(grep -n -i "tested with" "$README")"
+plist=$(awk -F'\t' '$1 == "copy" && $3 ~ /LaunchAgents/ {n = split($3, p, "/"); print p[n]}' "$KIT/rows/layer.tsv")
+check "the LaunchAgent the README names is the one the rows layer installs" \
+  '[ -n "$plist" ] && grep -qF "${plist%.plist}" "$README" && grep -qF "${plist%.plist}" "$KIT/SECURITY.md"' "plist:$plist"
+nlast=$(wc -l < "$README" | tr -d ' ')
+who=$(tail -1 "$README" | sed -n 's/^Made by \(.*\) (\[.*/\1/p') # the name the credit line gives, word by word
+owner=$( (for w in $who; do grep -n -i -w -F -- "$w" "$README"; done; grep -n -E '/Users/[a-z]' "$README") | grep -v "^$nlast:" | sort -u)
+check "no README line names the owner or a home path, apart from the credit line (the last line)" '[ -n "$who" ] && [ -z "$owner" ]' "who:$who $owner"
+# "Check the release" says what you are about to install: it must name every kind of file the published tree
+# ships outside tests/ (shell, Markdown, node, Python), so it cannot go stale again when a new kind lands.
+kinds=$(grep -vE '^tests/' "$WORK/public.list" | awk '/\.(sh|zsh)$/{s=1} /\.md$/{m=1} /\.js$/{j=1} /\.py$/{p=1} END{if (s) print "shell"; if (m) print "Markdown"; if (j) print "node"; if (p) print "Python"}')
+read_sentence=$(tr -s ' \n' '  ' < "$README" | grep -oE 'Read what you are about to install[^.]*\.' | head -1)
+check "the README's \"Read what you are about to install\" sentence names every kind of file shipped outside tests/ ($(echo $kinds))" \
+  '[ -n "$kinds" ] && [ -n "$read_sentence" ] && (for k in $kinds; do printf "%s" "$read_sentence" | grep -qF -- "$k" || exit 1; done)' \
+  "kinds:$(echo $kinds) sentence:$read_sentence"
+cl=$(awk '/^## v0.3.0$/{s=1; next} /^## /{s=0} s' "$KIT/CHANGELOG.md" | wc -l | tr -d ' ')
+check "the CHANGELOG starts with ## v0.3.0, at most 25 lines long" \
+  '[ "$(grep -m1 "^## " "$KIT/CHANGELOG.md")" = "## v0.3.0" ] && [ "$cl" -ge 1 ] && [ "$cl" -le 25 ]' "lines:$cl"
+nt=$(tr -s ' \n' '  ' < "$NOTICES") # joined, so a phrase split over two lines is still found
+check "the notices name cmux, its licences and that it is referenced, not redistributed" \
+  '(for p in "**cmux**" "GNU General Public License 3.0 or later" "Business Source License 1.1" "referenced, not redistributed"; do
+     printf "%s" "$nt" | grep -qF -- "$p" || exit 1; done)' "$(grep -n -i cmux "$NOTICES")"
 
 # Brewfile Ghostty guard, on a temp copy with the guard paths pointed at a temp dir (never the real /Applications)
 if command -v brew > /dev/null 2>&1; then
@@ -263,6 +320,35 @@ if command -v brew > /dev/null 2>&1; then
   check "Brewfile: app present and Caskroom present (brew-installed), ghostty is listed" '[ "$(ghostty_n)" = 1 ]' "$(ghostty_n)"
 else
   echo "  skip  Brewfile Ghostty guard checks (brew not on PATH)"
+fi
+
+# Brewfile cmux guard, without running brew (it updates itself and writes caches): stock macOS Ruby
+# evaluates a temp copy, guard paths pointed at a temp dir, with cask/brew defined to print names.
+if command -v ruby > /dev/null 2>&1; then
+  CT="$WORK/brew-cmux"; mkdir -p "$CT/Applications" "$CT/Caskroom"
+  sed -e "s#\[\"/Applications\", File.expand_path(\"~/Applications\")\]#[\"$CT/Applications\"]#" \
+    -e "s#\#{ENV.fetch(\"HOMEBREW_PREFIX\", \"/opt/homebrew\")}#$CT#" "$KIT/Brewfile" > "$CT/Brewfile"
+  casks_of() { ruby -e 'def cask(n, *_); puts n; end; def brew(*_); end; def tap(*_); end; eval(File.read(ARGV[0]), binding, ARGV[0])' "$1" 2> /dev/null; }
+  cmux_n() { casks_of "$CT/Brewfile" | grep -cx cmux; }
+  GHOSTTY_LINES='# Ghostty downloaded by hand? Then the cask would fail on the existing app; skip it.
+ghostty_app = ["/Applications", File.expand_path("~/Applications")].any? { |d| File.exist?("#{d}/Ghostty.app") }
+ghostty_brew = Dir.exist?("#{ENV.fetch("HOMEBREW_PREFIX", "/opt/homebrew")}/Caskroom/ghostty")
+cask "ghostty" unless ghostty_app && !ghostty_brew'
+  check "Brewfile still parses as Ruby (ruby -c says Syntax OK)" '[ "$(ruby -c "$KIT/Brewfile" 2> /dev/null)" = "Syntax OK" ]'
+  check "Brewfile: the Ghostty guard and cask lines are unchanged, and the one cask \"cmux\" comes after them" \
+    '[ "$(grep -E "^(# Ghostty downloaded|ghostty_app|ghostty_brew|cask \"ghostty\")" "$KIT/Brewfile")" = "$GHOSTTY_LINES" ] &&
+     [ "$(grep -c "^cask \"cmux\"" "$KIT/Brewfile")" = 1 ] &&
+     awk "/^cask \"ghostty\"/ { g = NR } /^cask \"cmux\"/ { c = NR } END { exit !(g && c > g) }" "$KIT/Brewfile"' \
+    "$(grep -n -i "ghostty\|cmux" "$KIT/Brewfile")"
+  check "Brewfile copy points its cmux guard at the temp dir, not the real one" \
+    'grep -qF "$CT/Applications\"].any? { |d| File.exist?(\"#{d}/cmux.app\")" "$CT/Brewfile" && grep -qF "$CT/Caskroom/cmux" "$CT/Brewfile"'
+  check "Brewfile: cmux.app absent, cmux is listed" '[ "$(cmux_n)" = 1 ]' "$(casks_of "$CT/Brewfile")"
+  mkdir "$CT/Applications/cmux.app"
+  check "Brewfile: cmux.app present and not from brew (downloaded by hand), cmux is skipped" '[ "$(cmux_n)" = 0 ]' "$(casks_of "$CT/Brewfile")"
+  mkdir -p "$CT/Caskroom/cmux"
+  check "Brewfile: cmux.app present and brew-installed, cmux is listed" '[ "$(cmux_n)" = 1 ]' "$(casks_of "$CT/Brewfile")"
+else
+  lib_skip "Brewfile cmux guard checks (ruby not on PATH)"
 fi
 
 summary "integration"

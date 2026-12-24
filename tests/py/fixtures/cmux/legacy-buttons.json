@@ -1,0 +1,5 @@
+{
+  "label": "🧪 synthetic",
+  "note": "synthetic-secret-42",
+  "surfaceTabBarButtons": ["cmux.newTerminal", "cmux.splitRight"]
+}

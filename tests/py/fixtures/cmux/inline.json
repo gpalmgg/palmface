@@ -1,0 +1,1 @@
+{"actions": {"synthetic-x": {"type": "command", "command": "true"}}, "ui": {"surfaceTabBar": {"buttons": ["cmux.newTerminal", "cmux.splitRight"]}}}

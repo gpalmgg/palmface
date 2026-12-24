@@ -1,0 +1,9 @@
+// demo fragment: every value is invented
+{
+  "$schema": "https://example.invalid/demo.schema.json",
+  "schemaVersion": 1,
+  "actions": {
+    "demo.hello": { "type": "command", "command": "echo hello" }
+  },
+  "sidebar": { "width": 240, "showBadge": true }
+}

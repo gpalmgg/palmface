@@ -1,0 +1,13 @@
+{
+  "actions": {
+    "synthetic-hello": {
+      "type": "command",
+      "command": "echo hi"
+    }
+  },
+  "ui": {
+    "surfaceTabBar": {
+      "height": 30
+    }
+  }
+}
